@@ -1,6 +1,11 @@
 /**
  * <token-heat> — Zero-dependency Shadow DOM Web Component for tokenheat ledgers.
  *
+ * Sleek GitHub-native 53-week full-year contribution graph with interactive
+ * right-hand Year Rail (`2026`, `Last 12m`), provider filter pills
+ * (`All · Codex · Claude · Antigravity`), floating hover tooltip, 4px
+ * proportional provider bar, and inline lightweight stat strip.
+ *
  * Usage:
  *   <script type="module" src="./token-heat.js"></script>
  *   <token-heat src="./ai-usage.json" theme="auto"></token-heat>
@@ -8,7 +13,7 @@
  * Attributes:
  *   - src:   URL to a tokenheat MergedLedger JSON file (`ai-usage.json`)
  *   - theme: "auto" (default) | "light" | "dark"
- *   - weeks: optional grid span (e.g. "26" or "52")
+ *   - weeks: optional grid span (defaults to full-year 53-week calendar view)
  *   - title: optional heading override
  *
  * Property:
@@ -81,17 +86,6 @@ function formatMonthDay(iso) {
   return `${MONTHS[dt.getUTCMonth()]} ${dt.getUTCDate()}`;
 }
 
-function formatDateRange(startIso, endIso) {
-  const s = new Date(`${startIso}T00:00:00Z`);
-  const e = new Date(`${endIso}T00:00:00Z`);
-  const sy = s.getUTCFullYear();
-  const ey = e.getUTCFullYear();
-  const sm = MONTHS[s.getUTCMonth()];
-  const em = MONTHS[e.getUTCMonth()];
-  if (sy === ey) return sm === em ? `${em} ${ey}` : `${sm}\u2013${em} ${ey}`;
-  return `${sm} ${sy}\u2013${em} ${ey}`;
-}
-
 function computeLogThresholds(values) {
   const sorted = values
     .filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0)
@@ -129,6 +123,24 @@ function levelForValue(value, thresholds) {
   return 4;
 }
 
+function computeLongestStreak(dates) {
+  if (dates.length === 0) return 0;
+  const nums = Array.from(new Set(dates))
+    .sort()
+    .map(isoDateToDayNumber);
+  let best = 1;
+  let run = 1;
+  for (let i = 1; i < nums.length; i += 1) {
+    if (nums[i] === nums[i - 1] + 1) {
+      run += 1;
+      if (run > best) best = run;
+    } else {
+      run = 1;
+    }
+  }
+  return best;
+}
+
 function normalizeLedger(raw) {
   const daily = Array.isArray(raw?.daily) ? raw.daily : [];
   const rawProviders =
@@ -157,7 +169,6 @@ function normalizeLedger(raw) {
       cacheHitRatePct: Math.max(0, Math.min(100, Number(p.cacheHitRatePct) || 0)),
       activeDays: Math.max(0, Number(p.activeDays) || 0),
       longestStreakDays: Math.max(0, Number(p.longestStreakDays) || 0),
-      currentStreakDays: Math.max(0, Number(p.currentStreakDays) || 0),
       peakDay: {
         date: extractIsoDate(pPeak?.date),
         total: Math.max(0, Number(pPeak?.total ?? pPeak?.tokens ?? 0) || 0),
@@ -181,14 +192,35 @@ function normalizeLedger(raw) {
   const scopeNote =
     typeof raw?.scopeNote === 'string' && raw.scopeNote.trim()
       ? raw.scopeNote.trim()
-      : 'Local telemetry across Codex, Claude, and Antigravity';
+      : 'tokenheat \u00b7 local telemetry';
+
+  const yearsSet = new Set();
+  const validDates = [];
+  const dailyMap = new Map();
+  for (const row of daily) {
+    const iso = extractIsoDate(row?.date);
+    if (!iso) continue;
+    dailyMap.set(iso, row);
+    validDates.push(iso);
+    if (Number(row.total) > 0) yearsSet.add(Number(iso.slice(0, 4)));
+  }
+  validDates.sort();
+
+  const endDate =
+    extractIsoDate(raw?.window?.end) ??
+    (validDates.length > 0 ? validDates[validDates.length - 1] : null) ??
+    updatedDate;
+  const years = Array.from(yearsSet).sort((a, b) => b - a);
+  if (years.length === 0) years.push(Number(endDate.slice(0, 4)));
 
   return {
     daily,
+    dailyMap,
     providers,
     updatedDate,
+    endDate,
+    years,
     scopeNote,
-    window: raw?.window ?? null,
     totals: {
       totalTokens: Math.max(
         0,
@@ -204,7 +236,6 @@ function normalizeLedger(raw) {
       apiCalls: Math.max(0, Number(rawTotals.apiCalls) || 0),
       activeDays: Math.max(0, Number(rawTotals.activeDays) || 0),
       longestStreakDays: Math.max(0, Number(rawTotals.longestStreakDays) || 0),
-      currentStreakDays: Math.max(0, Number(rawTotals.currentStreakDays) || 0),
       peakDay: {
         date: extractIsoDate(tPeak?.date),
         total: Math.max(0, Number(tPeak?.total ?? tPeak?.tokens ?? 0) || 0),
@@ -213,61 +244,82 @@ function normalizeLedger(raw) {
   };
 }
 
-function buildCalendar(ledger, requestedWeeks) {
-  const dailyMap = new Map();
-  const validDates = [];
-  for (const row of ledger.daily) {
-    const iso = extractIsoDate(row?.date);
-    if (iso) {
-      dailyMap.set(iso, row);
-      validDates.push(iso);
-    }
-  }
-  validDates.sort();
-
-  const end =
-    extractIsoDate(ledger.window?.end) ??
-    (validDates.length > 0 ? validDates[validDates.length - 1] : null) ??
-    ledger.updatedDate;
-
-  let weeksCount = 26;
-  if (Number.isInteger(requestedWeeks) && requestedWeeks >= 1) {
-    weeksCount = Math.min(requestedWeeks, 104);
-  } else if (
-    Number.isInteger(ledger.window?.weeks) &&
-    ledger.window.weeks >= 1
-  ) {
-    weeksCount = Math.min(ledger.window.weeks, 104);
-  }
-
-  const endDay = isoDateToDayNumber(end);
-  const endDow = new Date(endDay * MS_PER_DAY).getUTCDay();
-  const endSunday = endDay - endDow;
-  const startDay = endSunday - (weeksCount - 1) * 7;
-  const start = dayNumberToIsoDate(startDay);
-
+function buildCalendarForView(ledger, viewKey, requestedWeeks) {
+  const dailyMap = ledger.dailyMap;
   const cells = [];
   const monthLabels = [];
   const seenMonths = new Set();
 
-  let cursor = startDay;
+  if (viewKey === 'rolling') {
+    const weekCount =
+      Number.isInteger(requestedWeeks) && requestedWeeks >= 1
+        ? Math.min(requestedWeeks, 104)
+        : 53;
+    const endDay = isoDateToDayNumber(ledger.endDate);
+    const endDow = new Date(endDay * MS_PER_DAY).getUTCDay();
+    const endSunday = endDay - endDow;
+    const startDay = endSunday - (weekCount - 1) * 7;
+
+    let cursor = startDay;
+    let col = 0;
+    while (cursor <= endDay) {
+      for (let row = 0; row < 7; row += 1) {
+        const dayNum = cursor + row;
+        if (dayNum > endDay) continue;
+        const dt = new Date(dayNum * MS_PER_DAY);
+        const iso = dt.toISOString().slice(0, 10);
+        cells.push({ iso, row, col, entry: dailyMap.get(iso) ?? null });
+
+        const mKey = `${dt.getUTCFullYear()}-${dt.getUTCMonth()}`;
+        if (col === 0 && row === 0 && dt.getUTCDate() <= 14) {
+          seenMonths.add(mKey);
+          monthLabels.push({ col: 0, label: MONTHS[dt.getUTCMonth()] });
+        } else if (dt.getUTCDate() === 1 && !seenMonths.has(mKey)) {
+          seenMonths.add(mKey);
+          const labelCol = row >= 5 ? col + 1 : col;
+          monthLabels.push({ col: labelCol, label: MONTHS[dt.getUTCMonth()] });
+        }
+      }
+      cursor += 7;
+      col += 1;
+    }
+
+    return {
+      totalCols: Math.max(1, col),
+      cells,
+      monthLabels: monthLabels.filter((m) => m.col < col),
+      scopeLabel: 'in the last 12 months',
+      startIso: dayNumberToIsoDate(startDay),
+      endIso: ledger.endDate,
+    };
+  }
+
+  // Full calendar year view (Jan 1 – Dec 31, 53 columns)
+  const year = Number(viewKey);
+  const startIso = `${year}-01-01`;
+  const endIso = `${year}-12-31`;
+  const startDay = isoDateToDayNumber(startIso);
+  const endDay = isoDateToDayNumber(endIso);
+  const startDow = new Date(startDay * MS_PER_DAY).getUTCDay();
+  const gridStart = startDay - startDow;
+
+  let cursor = gridStart;
   let col = 0;
   while (cursor <= endDay) {
     for (let row = 0; row < 7; row += 1) {
       const dayNum = cursor + row;
-      if (dayNum > endDay) continue;
+      if (dayNum < startDay || dayNum > endDay) continue;
       const dt = new Date(dayNum * MS_PER_DAY);
       const iso = dt.toISOString().slice(0, 10);
       cells.push({ iso, row, col, entry: dailyMap.get(iso) ?? null });
 
-      const mKey = `${dt.getUTCFullYear()}-${dt.getUTCMonth()}`;
-      if (col === 0 && row === 0 && dt.getUTCDate() <= 14) {
-        seenMonths.add(mKey);
-        monthLabels.push({ col: 0, label: MONTHS[dt.getUTCMonth()] });
-      } else if (dt.getUTCDate() === 1 && !seenMonths.has(mKey)) {
-        seenMonths.add(mKey);
-        const labelCol = row >= 5 ? col + 1 : col;
-        monthLabels.push({ col: labelCol, label: MONTHS[dt.getUTCMonth()] });
+      if (dt.getUTCDate() === 1) {
+        const month = dt.getUTCMonth();
+        if (!seenMonths.has(month)) {
+          seenMonths.add(month);
+          const labelCol = month === 0 ? col : row >= 5 ? col + 1 : col;
+          monthLabels.push({ col: labelCol, label: MONTHS[month] });
+        }
       }
     }
     cursor += 7;
@@ -275,11 +327,12 @@ function buildCalendar(ledger, requestedWeeks) {
   }
 
   return {
-    start,
-    end,
     totalCols: Math.max(1, col),
     cells,
     monthLabels: monthLabels.filter((m) => m.col < col),
+    scopeLabel: `in ${year}`,
+    startIso,
+    endIso,
   };
 }
 
@@ -289,9 +342,8 @@ function getValueForFilter(entry, filter) {
   return Math.max(0, Number(raw) || 0);
 }
 
-function formatDayReadout(day, filter, ledger, isDefault) {
-  if (!day) return 'No logged activity';
-  const prefix = isDefault ? 'Peak \u00b7 ' : '';
+function formatDayReadout(day, filter, ledger) {
+  if (!day) return 'tokenheat \u00b7 local telemetry';
   const dateLabel = formatDateFull(day.iso);
   const entry = day.entry;
   const value = getValueForFilter(entry, filter);
@@ -299,7 +351,7 @@ function formatDayReadout(day, filter, ledger, isDefault) {
   if (!entry || value <= 0) {
     const scope =
       filter === 'all' ? '' : ` for ${ledger.providers[filter].label}`;
-    return `${dateLabel} \u2014 No logged activity${scope}`;
+    return `${dateLabel} \u2014 No activity${scope}`;
   }
 
   const calls = Math.max(0, Number(entry.calls) || 0);
@@ -308,25 +360,16 @@ function formatDayReadout(day, filter, ledger, isDefault) {
       .sort((a, b) => (Number(entry[b]) || 0) - (Number(entry[a]) || 0))
       .map(
         (k) =>
-          `${ledger.providers[k].label}: ${formatTokens(Number(entry[k]) || 0)}`,
+          `${ledger.providers[k].label} ${formatTokens(Number(entry[k]) || 0)}`,
       )
       .join(' \u00b7 ');
     const callsPart =
       calls > 0 ? ` \u00b7 ${calls.toLocaleString('en-US')} calls` : '';
-    const detailPart = breakdown ? ` (${breakdown})` : '';
-    return `${prefix}${dateLabel} \u2014 ${formatTokens(value)} tokens${callsPart}${detailPart}`;
+    return `${dateLabel} \u2014 ${formatTokens(value)} tokens${callsPart}${breakdown ? ` (${breakdown})` : ''}`;
   }
 
   const providerLabel = ledger.providers[filter].label;
-  const dayTotal = Math.max(0, Number(entry.total) || 0);
-  if (value >= dayTotal && calls > 0) {
-    return `${prefix}${dateLabel} \u2014 ${formatTokens(value)} ${providerLabel} tokens \u00b7 ${calls.toLocaleString('en-US')} calls`;
-  }
-  if (dayTotal > 0) {
-    const sharePct = ((value / dayTotal) * 100).toFixed(1);
-    return `${prefix}${dateLabel} \u2014 ${formatTokens(value)} ${providerLabel} tokens \u00b7 ${sharePct}% of day`;
-  }
-  return `${prefix}${dateLabel} \u2014 ${formatTokens(value)} ${providerLabel} tokens`;
+  return `${dateLabel} \u2014 ${formatTokens(value)} ${providerLabel} tokens`;
 }
 
 const STYLES = `
@@ -336,16 +379,18 @@ const STYLES = `
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
   --th-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --th-bg: #ffffff;
-  --th-surface: #f8fafc;
-  --th-border: #e2e8f0;
-  --th-text: #0f172a;
-  --th-muted: #475569;
-  --th-muted-soft: #64748b;
-  --th-pill-active-bg: #0f172a;
+  --th-surface: #f6f8fa;
+  --th-border: #d0d7de;
+  --th-text: #1f2328;
+  --th-muted: #656d76;
+  --th-muted-soft: #8c959f;
+  --th-year-active-bg: #0969da;
+  --th-year-active-text: #ffffff;
+  --th-year-hover-bg: #f3f4f6;
+  --th-pill-active-bg: #1f2328;
   --th-pill-active-text: #ffffff;
-  --th-pill-hover-bg: #f1f5f9;
-  --th-pill-hover-border: #cbd5e1;
-  --th-cell-stroke: rgba(15, 23, 42, 0.06);
+  --th-pill-hover-bg: #f3f4f6;
+  --th-cell-stroke: rgba(27, 31, 35, 0.06);
   --th-l0: #ebedf0;
   --th-l1: #9be9a8;
   --th-l2: #40c463;
@@ -353,12 +398,12 @@ const STYLES = `
   --th-l4: #216e39;
   --th-codex: #2da44e;
   --th-claude: #d97706;
-  --th-antigravity: #0062b8;
+  --th-antigravity: #0969da;
   --th-codex-active: #3fb950;
   --th-claude-active: #f0883e;
   --th-antigravity-active: #58a6ff;
-  --th-tooltip-bg: #0f172a;
-  --th-tooltip-text: #f8fafc;
+  --th-tooltip-bg: #1f2328;
+  --th-tooltip-text: #ffffff;
   --th-focus: #0969da;
 }
 
@@ -367,14 +412,16 @@ const STYLES = `
     --th-bg: #0d1117;
     --th-surface: #161b22;
     --th-border: #30363d;
-    --th-text: #f0f6fc;
+    --th-text: #e6edf3;
     --th-muted: #8b949e;
-    --th-muted-soft: #7d8590;
-    --th-pill-active-bg: #f0f6fc;
+    --th-muted-soft: #6e7681;
+    --th-year-active-bg: #1f6feb;
+    --th-year-active-text: #ffffff;
+    --th-year-hover-bg: #161b22;
+    --th-pill-active-bg: #e6edf3;
     --th-pill-active-text: #0d1117;
     --th-pill-hover-bg: #21262d;
-    --th-pill-hover-border: #484f58;
-    --th-cell-stroke: rgba(240, 246, 252, 0.06);
+    --th-cell-stroke: rgba(255, 255, 255, 0.06);
     --th-l0: #161b22;
     --th-l1: #0e4429;
     --th-l2: #006d32;
@@ -385,8 +432,8 @@ const STYLES = `
     --th-antigravity: #58a6ff;
     --th-codex-active: #2da44e;
     --th-claude-active: #d97706;
-    --th-antigravity-active: #0062b8;
-    --th-tooltip-bg: #f0f6fc;
+    --th-antigravity-active: #0969da;
+    --th-tooltip-bg: #e6edf3;
     --th-tooltip-text: #0d1117;
     --th-focus: #58a6ff;
   }
@@ -396,14 +443,16 @@ const STYLES = `
   --th-bg: #0d1117;
   --th-surface: #161b22;
   --th-border: #30363d;
-  --th-text: #f0f6fc;
+  --th-text: #e6edf3;
   --th-muted: #8b949e;
-  --th-muted-soft: #7d8590;
-  --th-pill-active-bg: #f0f6fc;
+  --th-muted-soft: #6e7681;
+  --th-year-active-bg: #1f6feb;
+  --th-year-active-text: #ffffff;
+  --th-year-hover-bg: #161b22;
+  --th-pill-active-bg: #e6edf3;
   --th-pill-active-text: #0d1117;
   --th-pill-hover-bg: #21262d;
-  --th-pill-hover-border: #484f58;
-  --th-cell-stroke: rgba(240, 246, 252, 0.06);
+  --th-cell-stroke: rgba(255, 255, 255, 0.06);
   --th-l0: #161b22;
   --th-l1: #0e4429;
   --th-l2: #006d32;
@@ -414,8 +463,8 @@ const STYLES = `
   --th-antigravity: #58a6ff;
   --th-codex-active: #2da44e;
   --th-claude-active: #d97706;
-  --th-antigravity-active: #0062b8;
-  --th-tooltip-bg: #f0f6fc;
+  --th-antigravity-active: #0969da;
+  --th-tooltip-bg: #e6edf3;
   --th-tooltip-text: #0d1117;
   --th-focus: #58a6ff;
 }
@@ -425,84 +474,62 @@ const STYLES = `
 }
 
 .th-card {
-  position: relative;
   border: 1px solid var(--th-border);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--th-bg);
   color: var(--th-text);
-  padding: 1.2rem 1.3rem;
+  padding: 16px 20px;
   min-width: 0;
   max-width: 100%;
 }
 
 .th-status {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: var(--th-muted);
 }
 
 .th-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.85rem 1.25rem;
+  gap: 8px 16px;
+  margin-bottom: 10px;
 }
 
-.th-headline {
-  min-width: 0;
-}
-
-.th-kicker {
-  display: block;
-  font-size: 0.72rem;
+.th-heading {
+  margin: 0;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--th-muted-soft);
-  margin-bottom: 0.15rem;
-}
-
-.th-total {
-  display: block;
-  font-family: var(--th-mono);
-  font-size: 1.2rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
   color: var(--th-text);
-  line-height: 1.25;
-}
-
-.th-sub {
-  display: block;
-  margin-top: 0.18rem;
-  font-size: 0.82rem;
-  color: var(--th-muted);
+  line-height: 1.3;
 }
 
 .th-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 5px;
 }
 
 .th-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
-  padding: 0.32rem 0.68rem;
+  gap: 5px;
+  padding: 3px 9px;
   border: 1px solid var(--th-border);
   border-radius: 999px;
   background: var(--th-surface);
   color: var(--th-muted);
   font-family: var(--th-mono);
-  font-size: 0.73rem;
+  font-size: 11px;
   font-weight: 550;
-  line-height: 1.3;
+  line-height: 1.4;
   cursor: pointer;
 }
 
 .th-pill:hover {
-  border-color: var(--th-pill-hover-border);
   background: var(--th-pill-hover-bg);
   color: var(--th-text);
 }
@@ -514,9 +541,11 @@ const STYLES = `
   color: var(--th-pill-active-text);
 }
 
-.th-pill:focus-visible {
+.th-pill:focus-visible,
+.th-year-btn:focus-visible,
+.th-cell:focus-visible {
   outline: 2px solid var(--th-focus);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
 .th-dot {
@@ -533,16 +562,203 @@ const STYLES = `
 .th-pill[aria-pressed="true"] .th-dot-claude { background: var(--th-claude-active); }
 .th-pill[aria-pressed="true"] .th-dot-antigravity { background: var(--th-antigravity-active); }
 
+.th-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 680px) {
+  .th-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+
+.th-matrix-frame {
+  position: relative;
+  border: 1px solid var(--th-border);
+  border-radius: 6px;
+  padding: 10px 12px 9px;
+  background: var(--th-bg);
+  min-width: 0;
+}
+
+.th-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: 2px;
+}
+
+.th-board {
+  display: inline-grid;
+  align-items: center;
+}
+
+.th-month {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--th-muted);
+  line-height: 1;
+  align-self: end;
+  padding-bottom: 3px;
+  white-space: nowrap;
+}
+
+.th-day {
+  font-size: 10px;
+  color: var(--th-muted);
+  line-height: 1;
+}
+
+.th-cell {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 1px solid var(--th-cell-stroke);
+  border-radius: 2px;
+  cursor: pointer;
+  appearance: none;
+  background: var(--th-l0);
+}
+
+.th-cell:hover,
+.th-cell-active {
+  outline: 1.5px solid var(--th-text);
+  outline-offset: 0.5px;
+}
+
+.th-l0 { background: var(--th-l0); }
+.th-l1 { background: var(--th-l1); }
+.th-l2 { background: var(--th-l2); }
+.th-l3 { background: var(--th-l3); }
+.th-l4 { background: var(--th-l4); }
+
+.th-tooltip {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--th-tooltip-bg);
+  color: var(--th-tooltip-text);
+  font-family: var(--th-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translateY(-100%);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.th-tooltip[hidden] {
+  display: none;
+}
+
+.th-matrix-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 8px;
+}
+
+.th-readout {
+  margin: 0;
+  flex: 1 1 240px;
+  font-size: 11px;
+  color: var(--th-muted);
+  line-height: 1.35;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.th-readout-active {
+  font-family: var(--th-mono);
+  color: var(--th-text);
+}
+
+.th-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--th-muted);
+  flex-shrink: 0;
+}
+
+.th-legend > span:first-child { margin-right: 2px; }
+.th-legend > span:last-child { margin-left: 2px; }
+
+.th-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--th-cell-stroke);
+}
+
+.th-year-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-width: 680px) {
+  .th-year-rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+.th-year-btn {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--th-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (max-width: 680px) {
+  .th-year-btn {
+    width: auto;
+    padding: 5px 11px;
+  }
+}
+
+.th-year-btn:hover {
+  background: var(--th-year-hover-bg);
+  color: var(--th-text);
+}
+
+.th-year-btn[aria-pressed="true"],
+.th-year-btn[aria-pressed="true"]:hover {
+  background: var(--th-year-active-bg);
+  color: var(--th-year-active-text);
+  font-weight: 600;
+}
+
 .th-bar-wrap {
-  margin-top: 0.95rem;
-  padding-bottom: 0.95rem;
-  border-bottom: 1px solid var(--th-border);
+  margin-top: 12px;
 }
 
 .th-bar {
   display: flex;
   gap: 2px;
-  height: 8px;
+  height: 4px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--th-l0);
@@ -558,19 +774,27 @@ const STYLES = `
 .th-bar-antigravity { background: var(--th-antigravity); }
 .th-bar-dim { opacity: 0.2; }
 
+.th-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+}
+
 .th-shares {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.45rem 1.15rem;
-  margin-top: 0.55rem;
-  font-size: 0.75rem;
+  gap: 4px 16px;
+  font-size: 11.5px;
   color: var(--th-muted);
 }
 
 .th-share {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 5px;
 }
 
 .th-share strong {
@@ -578,198 +802,30 @@ const STYLES = `
   color: var(--th-text);
 }
 
-.th-share-pct {
+.th-share-val {
   font-family: var(--th-mono);
-  font-size: 0.72rem;
+  font-size: 11px;
 }
 
 .th-share-dim { opacity: 0.42; }
 
-.th-main {
-  margin-top: 1rem;
-  min-width: 0;
-}
-
-.th-grid-frame {
-  position: relative;
-  border: 1px solid var(--th-border);
-  border-radius: 8px;
-  padding: 0.75rem 0.9rem 0.65rem;
-  background: var(--th-bg);
-}
-
-.th-scroll {
-  overflow-x: auto;
-  max-width: 100%;
-  padding: 2px 2px 0.3rem;
-}
-
-.th-board {
-  display: inline-grid;
-  align-items: center;
-}
-
-.th-month {
-  font-family: var(--th-mono);
-  font-size: 0.68rem;
-  font-weight: 500;
-  color: var(--th-muted-soft);
-  line-height: 1;
-  align-self: end;
-  padding-bottom: 2px;
-  white-space: nowrap;
-}
-
-.th-day {
-  font-family: var(--th-mono);
-  font-size: 0.66rem;
-  color: var(--th-muted-soft);
-  line-height: 1;
-}
-
-.th-cell {
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 1px solid var(--th-cell-stroke);
-  border-radius: 3px;
-  cursor: pointer;
-  appearance: none;
-  background: var(--th-l0);
-}
-
-.th-cell:hover,
-.th-cell-active {
-  outline: 1.5px solid var(--th-text);
-  outline-offset: 1px;
-}
-
-.th-cell:focus-visible {
-  outline: 2px solid var(--th-focus);
-  outline-offset: 1px;
-}
-
-.th-l0 { background: var(--th-l0); }
-.th-l1 { background: var(--th-l1); }
-.th-l2 { background: var(--th-l2); }
-.th-l3 { background: var(--th-l3); }
-.th-l4 { background: var(--th-l4); }
-
-.th-tooltip {
-  position: absolute;
-  z-index: 10;
-  pointer-events: none;
-  padding: 0.32rem 0.58rem;
-  border-radius: 6px;
-  background: var(--th-tooltip-bg);
-  color: var(--th-tooltip-text);
-  font-family: var(--th-mono);
-  font-size: 0.7rem;
-  line-height: 1.35;
-  white-space: nowrap;
-  max-width: calc(100% - 16px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transform: translateY(-100%);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-}
-
-.th-tooltip[hidden] {
-  display: none;
-}
-
-.th-readout-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  margin-top: 0.5rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--th-border);
-}
-
-.th-readout {
-  margin: 0;
-  flex: 1 1 280px;
-  font-family: var(--th-mono);
-  font-size: 0.72rem;
-  color: var(--th-text);
-  line-height: 1.45;
-  min-width: 0;
-}
-
-.th-legend {
+.th-stats {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  font-family: var(--th-mono);
-  font-size: 0.68rem;
-  color: var(--th-muted-soft);
-  flex-shrink: 0;
-}
-
-.th-legend > span:first-child {
-  margin-right: 2px;
-}
-
-.th-legend > span:last-child {
-  margin-left: 2px;
-}
-
-.th-swatch {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border-radius: 2.5px;
-  border: 1px solid var(--th-cell-stroke);
-}
-
-.th-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.6rem;
-  list-style: none;
-  margin: 0.85rem 0 0;
-  padding: 0;
-}
-
-@media (max-width: 640px) {
-  .th-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.th-kpis li {
-  padding: 0.7rem 0.8rem;
-  border: 1px solid var(--th-border);
-  border-radius: 8px;
-  background: var(--th-surface);
-  min-width: 0;
-}
-
-.th-kpi-value {
-  display: block;
-  font-family: var(--th-mono);
-  font-size: 0.98rem;
-  font-weight: 700;
-  color: var(--th-text);
-  line-height: 1.25;
-}
-
-.th-kpi-label {
-  display: block;
-  margin-top: 0.16rem;
-  font-size: 0.72rem;
+  gap: 6px;
+  font-size: 11.5px;
   color: var(--th-muted);
-  line-height: 1.3;
 }
 
-.th-footer {
-  margin-top: 0.75rem;
-  font-size: 0.72rem;
+.th-stat-val {
+  font-family: var(--th-mono);
+  font-weight: 600;
+  color: var(--th-text);
+}
+
+.th-stat-sep {
   color: var(--th-muted-soft);
-  line-height: 1.4;
 }
 `;
 
@@ -786,6 +842,7 @@ export class TokenHeatElement extends BaseElement {
     this._error = null;
     this._loading = false;
     this._filter = 'all';
+    this._view = null; // e.g. '2026' or 'rolling'
     this._selectedIso = null;
     this._hoveredIso = null;
     this._fetchToken = 0;
@@ -807,6 +864,7 @@ export class TokenHeatElement extends BaseElement {
     this._error = null;
     this._loading = false;
     this._ledger = value ? normalizeLedger(value) : null;
+    this._view = this._ledger ? String(this._ledger.years[0]) : null;
     this._selectedIso = null;
     this._hoveredIso = null;
     this._render();
@@ -844,6 +902,7 @@ export class TokenHeatElement extends BaseElement {
       const json = await response.json();
       if (token !== this._fetchToken) return;
       this._ledger = normalizeLedger(json);
+      this._view = String(this._ledger.years[0]);
       this._loading = false;
       this._selectedIso = null;
       this._hoveredIso = null;
@@ -894,66 +953,111 @@ export class TokenHeatElement extends BaseElement {
 
     const ledger = this._ledger;
     const filter = this._filter;
+    const activeView = this._view || String(ledger.years[0]);
     const reqWeeksAttr = Number.parseInt(this.getAttribute('weeks') ?? '', 10);
     const reqWeeks =
       Number.isInteger(reqWeeksAttr) && reqWeeksAttr >= 1
         ? reqWeeksAttr
         : undefined;
-    const calendar = buildCalendar(ledger, reqWeeks);
+
+    const calendar = buildCalendarForView(ledger, activeView, reqWeeks);
     const cellsByIso = new Map(calendar.cells.map((c) => [c.iso, c]));
 
-    const visibleValues = calendar.cells.map((c) =>
-      getValueForFilter(c.entry, filter),
-    );
+    // Compute visible summary (accurate for active year/rolling window and provider filter)
+    let visibleTokens = 0;
+    let visiblePeak = 0;
+    const visibleActiveDates = [];
+    const visibleValues = [];
+    const providerTotals = { codex: 0, claude: 0, antigravity: 0 };
+
+    for (const c of calendar.cells) {
+      if (!c.entry) continue;
+      for (const k of PROVIDERS) {
+        providerTotals[k] += Math.max(0, Number(c.entry[k]) || 0);
+      }
+      const val = getValueForFilter(c.entry, filter);
+      if (val > 0) {
+        visibleTokens += val;
+        visibleActiveDates.push(c.iso);
+        visibleValues.push(val);
+        if (val > visiblePeak) visiblePeak = val;
+      }
+    }
+
+    const coversFullLedger =
+      ledger.daily.length === 0 ||
+      (ledger.daily[0].date >= calendar.startIso &&
+        ledger.daily[ledger.daily.length - 1].date <= calendar.endIso);
+
+    const summary = coversFullLedger
+      ? filter === 'all'
+        ? {
+            totalTokens: ledger.totals.totalTokens,
+            cacheHitRatePct: ledger.totals.cacheHitRatePct,
+            longestStreakDays: ledger.totals.longestStreakDays,
+            outputTokens: ledger.totals.outputTokens,
+            peakTotal: ledger.totals.peakDay.total,
+            providers: {
+              codex: ledger.providers.codex.totalTokens,
+              claude: ledger.providers.claude.totalTokens,
+              antigravity: ledger.providers.antigravity.totalTokens,
+            },
+          }
+        : {
+            totalTokens: ledger.providers[filter].totalTokens,
+            cacheHitRatePct: ledger.providers[filter].cacheHitRatePct,
+            longestStreakDays: ledger.providers[filter].longestStreakDays,
+            outputTokens: ledger.providers[filter].outputTokens,
+            peakTotal: ledger.providers[filter].peakDay.total,
+            providers: {
+              codex: ledger.providers.codex.totalTokens,
+              claude: ledger.providers.claude.totalTokens,
+              antigravity: ledger.providers.antigravity.totalTokens,
+            },
+          }
+      : {
+          totalTokens: visibleTokens,
+          cacheHitRatePct:
+            filter === 'all'
+              ? ledger.totals.cacheHitRatePct
+              : ledger.providers[filter].cacheHitRatePct,
+          longestStreakDays: computeLongestStreak(visibleActiveDates),
+          outputTokens:
+            filter === 'all'
+              ? calendar.cells.reduce(
+                  (acc, c) => acc + (c.entry ? Math.max(0, Number(c.entry.output) || 0) : 0),
+                  0,
+                )
+              : ledger.providers[filter].outputTokens,
+          peakTotal: visiblePeak,
+          providers: providerTotals,
+        };
+
     const thresholds = computeLogThresholds(
-      visibleValues.some((v) => v > 0)
+      visibleValues.length > 0
         ? visibleValues
         : ledger.daily.map((d) => getValueForFilter(d, filter)),
     );
 
-    const rangeLabel = formatDateRange(calendar.start, calendar.end);
-    const activeSummary =
-      filter === 'all'
-        ? {
-            totalTokens: ledger.totals.totalTokens,
-            activeDays: ledger.totals.activeDays,
-            cacheHitRatePct: ledger.totals.cacheHitRatePct,
-            longestStreakDays: ledger.totals.longestStreakDays,
-            outputTokens: ledger.totals.outputTokens,
-            peakDay: ledger.totals.peakDay,
-            subtitle: `across ${ledger.totals.activeDays} active ${ledger.totals.activeDays === 1 ? 'day' : 'days'} \u00b7 ${rangeLabel}`,
-          }
-        : {
-            totalTokens: ledger.providers[filter].totalTokens,
-            activeDays: ledger.providers[filter].activeDays,
-            cacheHitRatePct: ledger.providers[filter].cacheHitRatePct,
-            longestStreakDays: ledger.providers[filter].longestStreakDays,
-            outputTokens: ledger.providers[filter].outputTokens,
-            peakDay: ledger.providers[filter].peakDay,
-            subtitle: `across ${ledger.providers[filter].activeDays} active ${ledger.providers[filter].activeDays === 1 ? 'day' : 'days'} \u00b7 ${ledger.providers[filter].modelFamily} family`,
-          };
-
-    // Header + provider filter pills
+    // Header: single sleek row (heading + provider filter pills)
     const header = this._el('div', 'th-header');
-    const headline = this._el('div', 'th-headline');
     const customTitle = this.getAttribute('title');
-    if (customTitle && customTitle.trim()) {
-      headline.append(this._el('span', 'th-kicker', customTitle.trim()));
-    }
-    headline.append(
-      this._el('span', 'th-total', `${formatTokens(activeSummary.totalTokens)} tokens`),
-      this._el('span', 'th-sub', activeSummary.subtitle),
-    );
+    const filterName = filter === 'all' ? '' : ` (${ledger.providers[filter].label})`;
+    const headingLabel =
+      customTitle && customTitle.trim()
+        ? `${customTitle.trim()} \u00b7 ${formatTokens(summary.totalTokens)} tokens`
+        : `${formatTokens(summary.totalTokens)} tokens ${calendar.scopeLabel}${filterName}`;
+    header.append(this._el('h3', 'th-heading', headingLabel));
 
     const filterGroup = this._el('div', 'th-filters');
     filterGroup.setAttribute('role', 'group');
     filterGroup.setAttribute('aria-label', 'Filter by AI provider');
 
     const filterDefs = [
-      { key: 'all', label: `All (${formatTokens(ledger.totals.totalTokens)})`, dot: null },
+      { key: 'all', label: 'All', dot: null },
       ...PROVIDERS.map((k) => ({
         key: k,
-        label: `${ledger.providers[k].label} (${formatTokens(ledger.providers[k].totalTokens)})`,
+        label: ledger.providers[k].label,
         dot: `th-dot-${k}`,
       })),
     ];
@@ -977,55 +1081,12 @@ export class TokenHeatElement extends BaseElement {
       filterGroup.append(btn);
     }
 
-    header.append(headline, filterGroup);
+    header.append(filterGroup);
     card.append(header);
 
-    // Stacked provider bar + share legend
-    const barWrap = this._el('div', 'th-bar-wrap');
-    const bar = this._el('div', 'th-bar');
-    bar.setAttribute('aria-hidden', 'true');
-
-    const providerSum = PROVIDERS.reduce(
-      (acc, k) => acc + ledger.providers[k].totalTokens,
-      0,
-    );
-    const barDenom = providerSum || ledger.totals.totalTokens;
-
-    for (const key of PROVIDERS) {
-      const val = ledger.providers[key].totalTokens;
-      if (val <= 0 || barDenom <= 0) continue;
-      const share = (val / barDenom) * 100;
-      const dimmed = filter !== 'all' && filter !== key;
-      const seg = this._el(
-        'span',
-        `th-bar-seg th-bar-${key}${dimmed ? ' th-bar-dim' : ''}`,
-      );
-      seg.style.width = `${share}%`;
-      bar.append(seg);
-    }
-
-    const shares = this._el('div', 'th-shares');
-    for (const key of PROVIDERS) {
-      const p = ledger.providers[key];
-      const pct = barDenom > 0 ? ((p.totalTokens / barDenom) * 100).toFixed(1) : '0.0';
-      const dimmed = filter !== 'all' && filter !== key;
-      const item = this._el('span', `th-share${dimmed ? ' th-share-dim' : ''}`);
-      const dot = this._el('span', `th-dot th-dot-${key}`);
-      dot.setAttribute('aria-hidden', 'true');
-      item.append(
-        dot,
-        this._el('strong', null, p.label),
-        this._el('span', 'th-share-pct', `${pct}%`),
-      );
-      shares.append(item);
-    }
-
-    barWrap.append(bar, shares);
-    card.append(barWrap);
-
-    // Main heatmap grid + floating tooltip + live readout
-    const main = this._el('div', 'th-main');
-    const frame = this._el('div', 'th-grid-frame');
+    // Body: Left = Matrix Frame, Right = Interactive Year Rail
+    const body = this._el('div', 'th-body');
+    const frame = this._el('div', 'th-matrix-frame');
     const tooltipEl = this._el('div', 'th-tooltip');
     tooltipEl.hidden = true;
     tooltipEl.setAttribute('role', 'tooltip');
@@ -1033,18 +1094,17 @@ export class TokenHeatElement extends BaseElement {
     const scroll = this._el('div', 'th-scroll');
     const board = this._el('div', 'th-board');
     board.setAttribute('role', 'grid');
-    board.setAttribute('aria-label', `Daily AI token usage (${rangeLabel})`);
+    board.setAttribute('aria-label', `Daily AI token usage ${calendar.scopeLabel}`);
 
-    const cellPx = calendar.totalCols > 32 ? 12 : 21;
-    const gapPx = calendar.totalCols > 32 ? 3 : 5;
-    board.style.gridTemplateColumns = `2.25rem repeat(${calendar.totalCols}, ${cellPx}px)`;
-    board.style.gridTemplateRows = `1.2rem repeat(7, ${cellPx}px)`;
+    const cellPx = 10;
+    const gapPx = 2.5;
+    board.style.gridTemplateColumns = `24px repeat(${calendar.totalCols}, ${cellPx}px)`;
+    board.style.gridTemplateRows = `16px repeat(7, ${cellPx}px)`;
     board.style.gap = `${gapPx}px`;
 
     let lastLabelCol = -10;
-    const minColStep = calendar.totalCols > 32 ? 3 : 2;
     for (const m of calendar.monthLabels) {
-      if (m.col - lastLabelCol < minColStep) continue;
+      if (m.col - lastLabelCol < 3) continue;
       lastLabelCol = m.col;
       const lbl = this._el('span', 'th-month', m.label);
       lbl.style.gridColumn = `${m.col + 2} / span ${Math.min(3, calendar.totalCols - m.col)}`;
@@ -1063,10 +1123,6 @@ export class TokenHeatElement extends BaseElement {
       board.append(dayLbl);
     }
 
-    const fallbackDay =
-      (activeSummary.peakDay.date && cellsByIso.get(activeSummary.peakDay.date)) ||
-      calendar.cells[calendar.cells.length - 1] ||
-      null;
     const readoutEl = this._el('p', 'th-readout');
     readoutEl.setAttribute('aria-live', 'polite');
 
@@ -1074,25 +1130,30 @@ export class TokenHeatElement extends BaseElement {
 
     const updateReadout = (hoverButton = null) => {
       const activeIso = this._hoveredIso ?? this._selectedIso;
-      const isDefault = !activeIso;
-      const activeDay = (activeIso && cellsByIso.get(activeIso)) || fallbackDay;
-      const text = formatDayReadout(activeDay, filter, ledger, isDefault);
-      readoutEl.textContent = text;
+      const activeDay = activeIso ? cellsByIso.get(activeIso) : null;
+
+      if (activeDay) {
+        readoutEl.textContent = formatDayReadout(activeDay, filter, ledger);
+        readoutEl.className = 'th-readout th-readout-active';
+      } else {
+        readoutEl.textContent = 'tokenheat \u00b7 local telemetry';
+        readoutEl.className = 'th-readout';
+      }
 
       for (const [iso, btn] of cellButtons) {
-        const isActive = !isDefault && activeDay && iso === activeDay.iso;
-        btn.classList.toggle('th-cell-active', Boolean(isActive));
+        btn.classList.toggle('th-cell-active', Boolean(activeDay && iso === activeDay.iso));
       }
 
       if (hoverButton && activeDay) {
         const val = getValueForFilter(activeDay.entry, filter);
-        const calls = activeDay.entry ? Math.max(0, Number(activeDay.entry.calls) || 0) : 0;
+        const calls = activeDay.entry
+          ? Math.max(0, Number(activeDay.entry.calls) || 0)
+          : 0;
         const shortDate = `${formatMonthDay(activeDay.iso)}, ${activeDay.iso.slice(0, 4)}`;
-        const tipText =
+        tooltipEl.textContent =
           val > 0
             ? `${shortDate} \u00b7 ${formatTokens(val)} tokens${calls > 0 && filter === 'all' ? ` (${calls.toLocaleString('en-US')} calls)` : ''}`
             : `${shortDate} \u00b7 No activity`;
-        tooltipEl.textContent = tipText;
         tooltipEl.hidden = false;
 
         const frameRect = frame.getBoundingClientRect();
@@ -1105,7 +1166,7 @@ export class TokenHeatElement extends BaseElement {
           Math.min(frameRect.width - tipW - 8, centerX - tipW / 2),
         );
         tooltipEl.style.left = `${clampedLeft}px`;
-        tooltipEl.style.top = `${Math.max(30, relY)}px`;
+        tooltipEl.style.top = `${Math.max(28, relY)}px`;
       } else {
         tooltipEl.hidden = true;
       }
@@ -1119,7 +1180,7 @@ export class TokenHeatElement extends BaseElement {
     for (const day of calendar.cells) {
       const value = getValueForFilter(day.entry, filter);
       const level = levelForValue(value, thresholds);
-      const aria = formatDayReadout(day, filter, ledger, false);
+      const aria = formatDayReadout(day, filter, ledger);
       const btn = this._el('button', `th-cell th-l${level}`);
       btn.type = 'button';
       btn.style.gridColumn = String(day.col + 2);
@@ -1151,7 +1212,7 @@ export class TokenHeatElement extends BaseElement {
 
     scroll.append(board);
 
-    const readoutRow = this._el('div', 'th-readout-row');
+    const matrixFooter = this._el('div', 'th-matrix-footer');
     const legend = this._el('div', 'th-legend');
     legend.setAttribute('aria-hidden', 'true');
     legend.append(this._el('span', null, 'Less'));
@@ -1160,49 +1221,95 @@ export class TokenHeatElement extends BaseElement {
     }
     legend.append(this._el('span', null, 'More'));
 
-    readoutRow.append(readoutEl, legend);
-    frame.append(tooltipEl, scroll, readoutRow);
-    main.append(frame);
+    matrixFooter.append(readoutEl, legend);
+    frame.append(tooltipEl, scroll, matrixFooter);
 
-    // 4 live KPI cards
-    const kpiList = this._el('ul', 'th-kpis');
-    kpiList.setAttribute('aria-label', 'AI token usage summary metrics');
-    const hasPeak = Boolean(
-      activeSummary.peakDay.date && activeSummary.peakDay.total > 0,
-    );
-    const kpis = [
-      { value: `${activeSummary.cacheHitRatePct.toFixed(1)}%`, label: 'Cache hit rate' },
-      { value: `${activeSummary.longestStreakDays}d`, label: 'Longest streak' },
-      hasPeak
-        ? {
-            value: formatTokens(activeSummary.peakDay.total),
-            label: `Peak \u00b7 ${formatMonthDay(activeSummary.peakDay.date)}`,
-          }
-        : { value: '0', label: 'Peak day' },
-      { value: formatTokens(activeSummary.outputTokens), label: 'Output tokens' },
-    ];
+    // Right-hand interactive Year Rail (`2026`, prior years if any, `Last 12m`)
+    const yearRail = this._el('div', 'th-year-rail');
+    yearRail.setAttribute('role', 'group');
+    yearRail.setAttribute('aria-label', 'Select time window');
 
-    for (const kpi of kpis) {
-      const li = this._el('li');
-      li.append(
-        this._el('span', 'th-kpi-value', kpi.value),
-        this._el('span', 'th-kpi-label', kpi.label),
-      );
-      kpiList.append(li);
+    const railOptions = ledger.years
+      .slice(0, 3)
+      .map((yr) => ({ key: String(yr), label: String(yr) }));
+    railOptions.push({ key: 'rolling', label: 'Last 12m' });
+
+    for (const opt of railOptions) {
+      const btn = this._el('button', 'th-year-btn', opt.label);
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(activeView === opt.key));
+      btn.addEventListener('click', () => {
+        this._view = opt.key;
+        this._selectedIso = null;
+        this._hoveredIso = null;
+        this._render();
+      });
+      yearRail.append(btn);
     }
 
-    main.append(kpiList);
-    card.append(main);
+    body.append(frame, yearRail);
+    card.append(body);
 
-    // Footer scope note
-    const updatedText = `${formatMonthDay(ledger.updatedDate)}, ${ledger.updatedDate.slice(0, 4)}`;
-    card.append(
-      this._el(
-        'div',
-        'th-footer',
-        `${ledger.scopeNote} \u00b7 Updated ${updatedText}.`,
-      ),
+    // Ultra-slim 4px provider proportional bar + legend + lightweight inline stat strip
+    const barWrap = this._el('div', 'th-bar-wrap');
+    const bar = this._el('div', 'th-bar');
+    bar.setAttribute('aria-hidden', 'true');
+
+    const barDenom = PROVIDERS.reduce(
+      (acc, k) => acc + (summary.providers[k] || 0),
+      0,
     );
+
+    for (const key of PROVIDERS) {
+      const val = summary.providers[key] || 0;
+      if (val <= 0 || barDenom <= 0) continue;
+      const share = (val / barDenom) * 100;
+      const dimmed = filter !== 'all' && filter !== key;
+      const seg = this._el(
+        'span',
+        `th-bar-seg th-bar-${key}${dimmed ? ' th-bar-dim' : ''}`,
+      );
+      seg.style.width = `${share}%`;
+      bar.append(seg);
+    }
+
+    const metaRow = this._el('div', 'th-meta-row');
+    const shares = this._el('div', 'th-shares');
+    for (const key of PROVIDERS) {
+      const val = summary.providers[key] || 0;
+      const pct = barDenom > 0 ? ((val / barDenom) * 100).toFixed(1) : '0.0';
+      const dimmed = filter !== 'all' && filter !== key;
+      const item = this._el('span', `th-share${dimmed ? ' th-share-dim' : ''}`);
+      const dot = this._el('span', `th-dot th-dot-${key}`);
+      dot.setAttribute('aria-hidden', 'true');
+      item.append(
+        dot,
+        this._el('strong', null, ledger.providers[key].label),
+        this._el('span', 'th-share-val', `${formatTokens(val)} (${pct}%)`),
+      );
+      shares.append(item);
+    }
+
+    const stats = this._el('div', 'th-stats');
+    const statItems = [
+      [`${summary.cacheHitRatePct.toFixed(1)}%`, 'cached'],
+      [`${summary.longestStreakDays}d`, 'streak'],
+      [formatTokens(summary.outputTokens), 'out'],
+      [formatTokens(summary.peakTotal), 'peak'],
+    ];
+    statItems.forEach(([val, lbl], idx) => {
+      if (idx > 0) stats.append(this._el('span', 'th-stat-sep', '\u00b7'));
+      const pair = this._el('span');
+      pair.append(
+        this._el('span', 'th-stat-val', val),
+        document.createTextNode(` ${lbl}`),
+      );
+      stats.append(pair);
+    });
+
+    metaRow.append(shares, stats);
+    barWrap.append(bar, metaRow);
+    card.append(barWrap);
 
     this._mountEl.append(card);
     updateReadout(null);

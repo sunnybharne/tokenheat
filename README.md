@@ -74,7 +74,7 @@ Consumer AI subscriptions (ChatGPT Plus/Pro, Claude Pro/Max, Google AI Pro/Ultra
 <!-- TOKENHEAT:END -->
 ```
 
-Generated SVGs are **100% static and GitHub Camo-safe** — zero `<script>` tags, zero event handlers, zero external fonts or URLs, with a log-scaled L0–L4 contribution grid (`26` or `52` weeks), stacked 3-provider share bar, and 4 metric chips (Cache hit %, Longest streak, Peak day, Output tokens).
+Generated SVGs are **100% static and GitHub Camo-safe** — zero `<script>` tags, zero event handlers, zero external fonts or URLs, matching GitHub's native full-year 53-week contribution density (`890×236px`, `10×10px` `rx="2"` tiles, right-hand Year Rail, inline stat strip, and slim `4px` 3-provider share bar; optional compact `26`-week mode).
 
 ### 2. GitHub Action (`.github/workflows/tokenheat.yml`)
 
@@ -105,7 +105,7 @@ jobs:
           data-dir: tokenheat/machines
           output-dir: tokenheat
           readme-path: README.md
-          weeks: '26'
+          weeks: '52'
 
       - name: Commit updated graph
         run: |
@@ -125,7 +125,8 @@ jobs:
 | `output-dir` | `tokenheat` | Output directory for `ai-usage-light.svg`, `ai-usage-dark.svg` (and default `ai-usage.json`) |
 | `ledger-path` | `<output-dir>/ai-usage.json` | Optional explicit path for merged `ai-usage.json` |
 | `readme-path` | `''` | Optional `README.md` containing `TOKENHEAT:START/END` markers |
-| `weeks` | `'26'` | Heatmap window in weeks (`26` or `52`) |
+| `weeks` | `'52'` | Heatmap window in weeks (`52` full-year default, or `26` compact rolling window) |
+| `year` | `''` | Optional 4-digit calendar year override (defaults to latest active year) |
 | `link-url` | `''` | Optional URL wrapping the README `<picture>` block |
 | `title` | `''` | Optional custom SVG header title |
 | `badge` | `''` | Optional custom SVG header badge |
@@ -184,7 +185,7 @@ Drop two lines of HTML into any static or framework site (Next.js, Astro, Hugo, 
 
 > You can also self-host `web/token-heat.js` locally or import `tokenheat/web`.
 
-**Interactive features:** `All | Codex | Claude | Antigravity` provider filter pills, clamped hover/focus day tooltip + mobile tap readout, proportional provider share bar, and 4 live KPIs.
+**Interactive features:** GitHub-native 53-week full-year density with interactive right-hand Year Rail (`2026` / prior years / `Last 12m`), `All | Codex | Claude | Antigravity` provider filter pills, clamped floating hover tooltip + mobile tap readout, slim `4px` provider share bar, and inline stat strip.
 
 | Attribute / Property | Values | Description |
 | --- | --- | --- |
@@ -218,8 +219,8 @@ Run `npx tokenheat audit` at any time to inspect the exact sanitized JSON on std
 | --- | --- |
 | `tokenheat init` | Scaffold workflow, shard directory, `README.md` markers, and `launchd`/`cron` snippets.<br>Flags: `--repo <path>`, `-o, --out <dir=tokenheat>`, `--weeks <26\|52>`, `--branch <name=main>`, `--force` |
 | `tokenheat audit` | Print exact sanitized shard JSON to stdout + run privacy audit to stderr (exit `1` on leak).<br>Flags: `--file <path>`, `--salt <str>`, `--timezone <iana>`, `--machine-id <id>`, `--quiet` |
-| `tokenheat scan` | Scan local Codex/Claude/Antigravity logs, monotonically merge shard, rebuild `ai-usage.json`, render SVGs, and optionally update `README.md`.<br>Flags: `-o, --out <dir=tokenheat>`, `--machines-dir <dir>`, `--ledger <path>`, `--svg-dir <dir>`, `--weeks <26\|52>`, `--readme <path>`, `--link <url>`, `--title <text>`, `--badge <text>`, `--scope-note <text>`, `--salt <str>`, `--timezone <iana>`, `--machine-id <id>`, `--no-svg`, `--json` |
-| `tokenheat render` | Merge a `machines/` directory or read an existing `ai-usage.json`, write dark/light SVGs, and optionally update `README.md`.<br>Flags: `-i, --input <path>` *(required)*, `-o, --out <dir=.>`, `--ledger <path>`, `--weeks <26\|52>`, `--readme <path>`, `--link <url>`, `--title <text>`, `--badge <text>`, `--scope-note <text>`, `--json` |
+| `tokenheat scan` | Scan local Codex/Claude/Antigravity logs, monotonically merge shard, rebuild `ai-usage.json`, render SVGs, and optionally update `README.md`.<br>Flags: `-o, --out <dir=tokenheat>`, `--machines-dir <dir>`, `--ledger <path>`, `--svg-dir <dir>`, `--weeks <52\|26>`, `--year <YYYY>`, `--readme <path>`, `--link <url>`, `--title <text>`, `--badge <text>`, `--scope-note <text>`, `--salt <str>`, `--timezone <iana>`, `--machine-id <id>`, `--no-svg`, `--json` |
+| `tokenheat render` | Merge a `machines/` directory or read an existing `ai-usage.json`, write dark/light SVGs, and optionally update `README.md`.<br>Flags: `-i, --input <path>` *(required)*, `-o, --out <dir=.>`, `--ledger <path>`, `--weeks <52\|26>`, `--year <YYYY>`, `--readme <path>`, `--link <url>`, `--title <text>`, `--badge <text>`, `--scope-note <text>`, `--json` |
 | `tokenheat doctor` | Check Node `>=22.15.0`, `node:sqlite`, `zlib.zstdDecompressSync`, local provider directories, and Claude `cleanupPeriodDays` retention.<br>Flags: `--json` |
 
 ---

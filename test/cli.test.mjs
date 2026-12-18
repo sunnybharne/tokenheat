@@ -272,6 +272,7 @@ test('tokenheat init scaffolds workflow, shard dir, README markers idempotently,
     assert.match(wfContent, /data-dir: tokenheat\/machines/);
     assert.match(wfContent, /output-dir: tokenheat/);
     assert.match(wfContent, /readme-path: README\.md/);
+    assert.match(wfContent, /weeks: '52'/);
 
     assert.equal(existsSync(path.join(tmpRepo, 'tokenheat', 'machines', '.gitkeep')), true);
 
@@ -351,8 +352,6 @@ test('tokenheat render merges machine shards, writes ledger + dark/light SVGs, a
         outDir,
         '--ledger',
         ledgerPath,
-        '--weeks',
-        '52',
         '--readme',
         readmePath,
         '--link',
@@ -375,6 +374,8 @@ test('tokenheat render merges machine shards, writes ledger + dark/light SVGs, a
     const darkSvg = readFileSync(path.join(outDir, 'ai-usage-dark.svg'), 'utf8');
     assert.ok(lightSvg.startsWith('<svg '));
     assert.ok(darkSvg.startsWith('<svg '));
+    assert.match(lightSvg, /width="890"/);
+    assert.match(darkSvg, /width="890"/);
     assert.doesNotMatch(lightSvg, /<script/i);
     assert.doesNotMatch(darkSvg, /<script/i);
     assert.notEqual(lightSvg, darkSvg);
@@ -389,7 +390,7 @@ test('tokenheat render merges machine shards, writes ledger + dark/light SVGs, a
     assert.ok(updatedReadme.includes('<a href="https://example.com/#ai-activity">'));
     assert.ok(updatedReadme.includes('https://github.com/sunnybharne/tokenheat'));
 
-    // Also verify rendering directly from an existing ai-usage.json ledger file
+    // Also verify rendering directly from an existing ai-usage.json ledger file (compact 26w)
     const outFromLedger = path.join(tmpRepo, 'assets-from-ledger');
     const capLedger = createCaptureIo();
     const codeLedger = await runCli(
@@ -399,6 +400,7 @@ test('tokenheat render merges machine shards, writes ledger + dark/light SVGs, a
     assert.equal(codeLedger, 0);
     assert.equal(existsSync(path.join(outFromLedger, 'ai-usage-light.svg')), true);
     assert.equal(existsSync(path.join(outFromLedger, 'ai-usage-dark.svg')), true);
+    assert.match(readFileSync(path.join(outFromLedger, 'ai-usage-dark.svg'), 'utf8'), /width="720"/);
   } finally {
     rmSync(tmpRepo, { recursive: true, force: true });
   }
@@ -439,6 +441,7 @@ test('action.yml and .github/workflows/ci.yml are properly configured', () => {
   assert.match(actionYml, /output-dir:/);
   assert.match(actionYml, /readme-path:/);
   assert.match(actionYml, /weeks:/);
+  assert.match(actionYml, /default:\s*'52'/);
   assert.match(actionYml, /github\.action_path/);
   assert.match(actionYml, /bin\/tokenheat\.js/);
 

@@ -24,9 +24,13 @@ inputs:
     required: false
     default: ''
   weeks:
-    description: Number of weeks to render on the heatmap grid (26 or 52).
+    description: Number of weeks to render on the heatmap grid (52 for full-year GitHub-native view, or 26 for compact rolling window).
     required: false
-    default: '26'
+    default: '52'
+  year:
+    description: Optional 4-digit calendar year to render (e.g. 2026). Defaults to the latest active year.
+    required: false
+    default: ''
   link-url:
     description: Optional URL wrapping the README <picture> heatmap.
     required: false
@@ -77,6 +81,7 @@ runs:
         INPUT_LEDGER_PATH: ${{ inputs.ledger-path }}
         INPUT_README_PATH: ${{ inputs.readme-path }}
         INPUT_WEEKS: ${{ inputs.weeks }}
+        INPUT_YEAR: ${{ inputs.year }}
         INPUT_LINK_URL: ${{ inputs.link-url }}
         INPUT_TITLE: ${{ inputs.title }}
         INPUT_BADGE: ${{ inputs.badge }}
@@ -88,6 +93,9 @@ runs:
 
         if [ -n "$INPUT_LEDGER_PATH" ]; then
           args+=(--ledger "$INPUT_LEDGER_PATH")
+        fi
+        if [ -n "$INPUT_YEAR" ]; then
+          args+=(--year "$INPUT_YEAR")
         fi
         if [ -n "$INPUT_README_PATH" ]; then
           args+=(--readme "$INPUT_README_PATH")

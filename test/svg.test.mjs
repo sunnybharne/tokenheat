@@ -25,9 +25,7 @@ function assertValidSvgXml(svg) {
   );
   assert.ok(trimmed.endsWith('</svg>'), 'SVG must end with </svg>');
 
-  // Strip XML comments
   const withoutComments = trimmed.replace(/<!--[\s\S]*?-->/g, '');
-
   const stack = [];
   const tokenRe = /<(\/?)([A-Za-z_][\w:.-]*)([^<>]*?)(\/?)>|([^<>]+)/g;
   let match;
@@ -43,7 +41,6 @@ function assertValidSvgXml(svg) {
 
     const [, isClose, tagName, attrs, isSelfClose, textNode] = match;
     if (textNode !== undefined) {
-      // Ensure no raw unescaped ampersands (only valid entities allowed)
       const strippedEntities = textNode.replace(
         /&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g,
         '',
@@ -63,7 +60,6 @@ function assertValidSvgXml(svg) {
       continue;
     }
 
-    // Validate attribute syntax and entity escaping in attribute values
     if (attrs.trim().length > 0) {
       const attrRe = /\s+([A-Za-z_][\w:.-]*)=(?:"([^"]*)"|'([^']*)')/g;
       let attrMatch;
@@ -112,7 +108,6 @@ function assertCamoSafe(svg) {
   assert.ok(!/@import\b/i.test(svg), 'SVG must not contain CSS @import');
   assert.ok(!/\bxlink:href\b/i.test(svg), 'SVG must not contain xlink:href');
 
-  // Inspect every real opening XML tag for inline event handler attributes (onload=, onclick=, etc.)
   const openTagRe = /<[A-Za-z_][\w:.-]*\s+([^<>]*?)>/g;
   let tagMatch;
   while ((tagMatch = openTagRe.exec(svg)) !== null) {
@@ -262,67 +257,82 @@ describe('renderHeatmapSvg', () => {
   const sampleLedger = mergeShards([makeSampleShard()], {
     updatedAt: '2026-12-18T12:00:00.000Z',
     asOfDate: '2026-12-18',
-    weeks: 26,
+    weeks: 52,
   });
 
-  it('renders valid, Camo-safe dark and light SVGs with exact theme palettes', () => {
-    const dark = renderHeatmapSvg(sampleLedger, { theme: 'dark', weeks: 26 });
-    const light = renderHeatmapSvg(sampleLedger, { theme: 'light', weeks: 26 });
+  it('renders sleek compact GitHub-native dark and light SVGs (~890x236) with Year Rail and inline stats', () => {
+    const dark = renderHeatmapSvg(sampleLedger, { theme: 'dark' });
+    const light = renderHeatmapSvg(sampleLedger, { theme: 'light' });
 
     assertValidSvgXml(dark);
     assertCamoSafe(dark);
     assertValidSvgXml(light);
     assertCamoSafe(light);
-
     assert.notEqual(dark, light);
+
+    // Compact GitHub-native dimensions (~890x236, never a bloated 460px box)
+    const width = Number(/width="(\d+)"/.exec(dark)[1]);
+    const height = Number(/height="(\d+)"/.exec(dark)[1]);
+    assert.equal(width, 890);
+    assert.ok(height >= 220 && height <= 250, `Expected compact height ~236, got ${height}`);
+
+    // Theme palettes + GitHub signature Year Rail blue pill
     assert.ok(dark.includes(`fill="${THEMES.dark.bg}"`));
     assert.ok(light.includes(`fill="${THEMES.light.bg}"`));
-    assert.ok(dark.includes(`fill="${THEMES.dark.providers.codex}"`));
-    assert.ok(light.includes(`fill="${THEMES.light.providers.codex}"`));
+    assert.ok(dark.includes(`fill="${THEMES.dark.yearActiveBg}"`));
+    assert.ok(light.includes(`fill="${THEMES.light.yearActiveBg}"`));
+    assert.ok(dark.includes(`stroke="${THEMES.dark.cellStroke}"`));
+    assert.ok(light.includes(`stroke="${THEMES.light.cellStroke}"`));
 
-    // Verify all 4 footer metric chips are rendered
     for (const svg of [dark, light]) {
-      assert.ok(svg.includes('Cache hit rate'));
-      assert.ok(svg.includes('Longest streak'));
-      assert.ok(svg.includes('Peak · Aug 22'));
-      assert.ok(svg.includes('Output tokens'));
+      assert.ok(svg.includes('tokens in 2026'));
+      assert.ok(svg.includes('>2026<'));
+      assert.ok(svg.includes('>2025<'));
+      assert.ok(svg.includes(' cached'));
+      assert.ok(svg.includes(' streak'));
+      assert.ok(svg.includes(' out'));
+      assert.ok(svg.includes(' peak'));
+      assert.ok(svg.includes('tokenheat · local telemetry'));
       assert.ok(svg.includes('Less'));
       assert.ok(svg.includes('More'));
       assert.ok(svg.includes('>Mon<'));
       assert.ok(svg.includes('>Wed<'));
       assert.ok(svg.includes('>Fri<'));
+      // 4px ultra-slim proportional provider bar
+      assert.ok(svg.includes('height="4"'));
     }
   });
 
-  it('supports both 26-week and 52-week grids with rounded rx="3" cells inside frame bounds', () => {
-    const svg26 = renderHeatmapSvg(sampleLedger, { theme: 'dark', weeks: 26 });
+  it('defaults to 53-week full calendar year (365 rx="2" tiles) and supports explicit 26-week rolling grid', () => {
     const svg52 = renderHeatmapSvg(sampleLedger, { theme: 'dark', weeks: 52 });
+    const svg26 = renderHeatmapSvg(sampleLedger, { theme: 'dark', weeks: 26 });
 
-    assertValidSvgXml(svg26);
-    assertCamoSafe(svg26);
     assertValidSvgXml(svg52);
     assertCamoSafe(svg52);
+    assertValidSvgXml(svg26);
+    assertCamoSafe(svg26);
 
-    const cellRe = /<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)" rx="3" fill="[^"]+"/g;
-    const cells26 = [...svg26.matchAll(cellRe)];
+    const cellRe = /<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)" rx="2" fill="[^"]+" stroke="[^"]+" stroke-width="1"><title>/g;
     const cells52 = [...svg52.matchAll(cellRe)];
+    const cells26 = [...svg26.matchAll(cellRe)];
 
-    // 26-week grid ending Friday Dec 18 -> 25*7 + 6 = 181 cells
+    // Full calendar year 2026 has 365 days across 53 week columns, each 10x10px
+    assert.equal(cells52.length, 365);
+    assert.equal(Number(cells52[0][3]), 10);
+    // 26-week rolling grid ending Fri Dec 18 -> 25*7 + 6 = 181 cells
     assert.equal(cells26.length, 181);
-    // 52-week grid ending Friday Dec 18 -> 51*7 + 6 = 363 cells
-    assert.equal(cells52.length, 363);
 
-    // Every cell stays inside the 840px canvas right edge (padX = 24 -> maxX <= 816)
-    for (const m of [...cells26, ...cells52]) {
+    // Every cell stays inside matrix frame (to the left of the Year Rail)
+    for (const m of cells52) {
       const x = Number(m[1]);
       const w = Number(m[3]);
-      assert.ok(x >= 70 && x + w <= 816, `Cell out of bounds: x=${x}, w=${w}`);
+      assert.ok(x >= 60 && x + w <= 766, `53-week cell out of frame: x=${x}, w=${w}`);
     }
 
-    // 52-week card should be more compact vertically than 26-week card (smaller square cells)
-    const h26 = Number(/height="(\d+)"/.exec(svg26)[1]);
-    const h52 = Number(/height="(\d+)"/.exec(svg52)[1]);
-    assert.ok(h52 < h26, `Expected 52-week height (${h52}) < 26-week height (${h26})`);
+    // All 12 months appear on the 53-week full-year header
+    for (const mon of ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']) {
+      assert.ok(svg52.includes(`>${mon}<`), `Missing month header ${mon}`);
+    }
   });
 
   it('applies log-scaled intensity across L0-L4 for multi-order-of-magnitude data', () => {
@@ -339,23 +349,22 @@ describe('renderHeatmapSvg', () => {
     const emptyLedger = mergeShards([], {
       updatedAt: '2026-12-18T12:00:00.000Z',
       asOfDate: '2026-12-18',
-      weeks: 26,
+      weeks: 52,
     });
 
-    const dark = renderHeatmapSvg(emptyLedger, { theme: 'dark', weeks: 26 });
-    const light = renderHeatmapSvg(emptyLedger, { theme: 'light', weeks: 52 });
+    const dark = renderHeatmapSvg(emptyLedger, { theme: 'dark' });
+    const light = renderHeatmapSvg(emptyLedger, { theme: 'light', weeks: 26 });
 
     assertValidSvgXml(dark);
     assertCamoSafe(dark);
     assertValidSvgXml(light);
     assertCamoSafe(light);
 
-    assert.ok(dark.includes('0 tokens across 0 active days'));
-    assert.ok(dark.includes('Peak day'));
+    assert.ok(dark.includes('0 tokens in 2026'));
     assert.ok(dark.includes('0.0%'));
   });
 
-  it('handles a single-provider ledger cleanly with a full-width provider bar', () => {
+  it('handles a single-provider ledger cleanly with a full-width 4px bar', () => {
     const singleShard = {
       schemaVersion: 1,
       parserVersion: '0.1.0',
@@ -388,15 +397,42 @@ describe('renderHeatmapSvg', () => {
     assertValidSvgXml(svg);
     assertCamoSafe(svg);
 
-    // Single active provider occupies full bar width (contentW = 792) in Claude color
+    // Single active provider occupies full bar width (850px) in Claude color
     assert.ok(
-      svg.includes(`width="792" height="8" fill="${THEMES.dark.providers.claude}"`),
-      'Single active provider should occupy 100% of bar width',
+      svg.includes(`width="850" height="4" fill="${THEMES.dark.providers.claude}"`),
+      'Single active provider should occupy 100% of 4px bar width',
     );
-    assert.ok(svg.includes('100.0%'));
-    assert.ok(svg.includes('1 active day'));
+    assert.ok(svg.includes('(100.0%)'));
     // Single active day renders at highest intensity L4
-    assert.ok(svg.includes(`rx="3" fill="${THEMES.dark.levels[4]}"`));
+    assert.ok(svg.includes(`rx="2" fill="${THEMES.dark.levels[4]}"`));
+  });
+
+  it('shows multi-year history and All in the right-hand Year Rail when ledger spans multiple years', () => {
+    const multiShard = makeSampleShard();
+    multiShard.days['2025-11-12'] = {
+      codex: {
+        inputUncached: 500_000,
+        inputCached: 10_000_000,
+        cacheWrite: 0,
+        output: 200_000,
+        thinking: 50_000,
+        total: 10_700_000,
+        calls: 80,
+        sessions: 1,
+        sessionHashes: ['1234abcd'],
+      },
+    };
+    const multiLedger = mergeShards([multiShard], {
+      updatedAt: '2026-12-18T12:00:00.000Z',
+      asOfDate: '2026-12-18',
+    });
+
+    const svg = renderHeatmapSvg(multiLedger, { theme: 'dark' });
+    assertValidSvgXml(svg);
+    assertCamoSafe(svg);
+    assert.ok(svg.includes('>2026<'));
+    assert.ok(svg.includes('>2025<'));
+    assert.ok(svg.includes('>All<'));
   });
 
   it('escapes custom title, badge, and scopeNote against XML/XSS injection', () => {
@@ -457,8 +493,8 @@ describe('renderHeatmapSvg', () => {
     const svg = renderHeatmapSvg(minimalLedger, { theme: 'light' });
     assertValidSvgXml(svg);
     assertCamoSafe(svg);
-    assert.ok(svg.includes('Peak · Dec 18'));
     assert.ok(svg.includes('35.0M'));
+    assert.ok(svg.includes('50.0M tokens in 2026'));
   });
 
   it('exports TokenHeatElement safely in non-DOM Node environments', () => {

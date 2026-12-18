@@ -132,13 +132,24 @@ function formatDisplayPath(targetPath, cwd = process.cwd()) {
   return resolved;
 }
 
-function parseWeeks(rawValue, fallback = 26) {
+function parseWeeks(rawValue, fallback = 52) {
   if (rawValue === undefined || rawValue === null || rawValue === '') {
     return fallback;
   }
   const n = Number(rawValue);
   if (n !== 26 && n !== 52) {
     throw new Error(`Invalid --weeks value "${rawValue}": expected 26 or 52`);
+  }
+  return n;
+}
+
+function parseYear(rawValue) {
+  if (rawValue === undefined || rawValue === null || rawValue === '') {
+    return undefined;
+  }
+  const n = Number(rawValue);
+  if (!Number.isInteger(n) || n < 2000 || n > 2100) {
+    throw new Error(`Invalid --year value "${rawValue}": expected a 4-digit year (2000-2100)`);
   }
   return n;
 }
@@ -672,7 +683,8 @@ function printCommandHelp(command, stdout) {
       '      --machines-dir <dir>  Directory for machine shard JSONs (default: "<out>/machines")',
       '      --ledger <path>       Output path for merged ai-usage.json (default: "<out>/ai-usage.json")',
       '      --svg-dir <dir>       Output directory for light/dark SVGs (default: "<out>")',
-      '      --weeks <26|52>       Heatmap span in weeks (default: 26)',
+      '      --weeks <52|26>       Heatmap span in weeks (default: 52, full-year 53-col view)',
+      '      --year <YYYY>         Optional calendar year to render (e.g. 2026)',
       '      --readme <path>       Update <!-- TOKENHEAT:START/END --> in target README.md',
       '      --link <url>          Wrap README heatmap in a link URL',
       '      --title <text>        Custom SVG header title',
@@ -696,7 +708,8 @@ function printCommandHelp(command, stdout) {
       '  -i, --input <path>        Path to ai-usage.json or machines/ directory (required)',
       '  -o, --out <dir>           Output directory for SVGs (and default ledger) (default: ".")',
       '      --ledger <path>       Explicit output path for merged ai-usage.json',
-      '      --weeks <26|52>       Heatmap span in weeks (default: 26)',
+      '      --weeks <52|26>       Heatmap span in weeks (default: 52, full-year 53-col view)',
+      '      --year <YYYY>         Optional calendar year to render (e.g. 2026)',
       '      --readme <path>       Update <!-- TOKENHEAT:START/END --> in target README.md',
       '      --link <url>          Wrap README heatmap in a link URL',
       '      --title <text>        Custom SVG header title',
@@ -741,7 +754,7 @@ function printCommandHelp(command, stdout) {
       'Options:',
       '      --repo <path>         Target repository directory (default: ".")',
       '  -o, --out <dir>           Subdirectory inside repo for shards & SVGs (default: "tokenheat")',
-      '      --weeks <26|52>       Heatmap span in weeks (default: 26)',
+      '      --weeks <52|26>       Heatmap span in weeks (default: 52)',
       '      --branch <name>       Default branch for workflow trigger (default: "main")',
       '      --force               Overwrite existing .github/workflows/tokenheat.yml',
       '  -h, --help                Show help',
@@ -767,6 +780,7 @@ async function handleScan(args, io) {
       ledger: { type: 'string' },
       'svg-dir': { type: 'string' },
       weeks: { type: 'string' },
+      year: { type: 'string' },
       readme: { type: 'string' },
       link: { type: 'string' },
       title: { type: 'string' },
@@ -783,7 +797,8 @@ async function handleScan(args, io) {
 
   if (values.help) return printCommandHelp('scan', io.stdout);
 
-  const weeks = parseWeeks(values.weeks, 26);
+  const weeks = parseWeeks(values.weeks, 52);
+  const year = parseYear(values.year);
   const outRoot = path.resolve(values.out || 'tokenheat');
   const machinesDir = path.resolve(values['machines-dir'] || path.join(outRoot, 'machines'));
   const ledgerPath = path.resolve(values.ledger || path.join(outRoot, 'ai-usage.json'));
@@ -859,6 +874,7 @@ async function handleScan(args, io) {
     mkdirSync(svgDir, { recursive: true });
     const renderBaseOpts = {
       weeks,
+      ...(year !== undefined ? { year } : {}),
       ...(values.title ? { title: values.title } : {}),
       ...(values.badge ? { badge: values.badge } : {}),
     };
@@ -936,6 +952,7 @@ async function handleRender(args, io) {
       out: { type: 'string', short: 'o' },
       ledger: { type: 'string' },
       weeks: { type: 'string' },
+      year: { type: 'string' },
       readme: { type: 'string' },
       link: { type: 'string' },
       title: { type: 'string' },
@@ -951,7 +968,8 @@ async function handleRender(args, io) {
     throw new Error('Missing required option: --input <ai-usage.json|machines-dir>');
   }
 
-  const weeks = parseWeeks(values.weeks, 26);
+  const weeks = parseWeeks(values.weeks, 52);
+  const year = parseYear(values.year);
   const outDir = path.resolve(values.out || '.');
   const resolvedInput = resolveRenderInput(values.input);
 
@@ -1007,6 +1025,7 @@ async function handleRender(args, io) {
   mkdirSync(outDir, { recursive: true });
   const renderBaseOpts = {
     weeks,
+    ...(year !== undefined ? { year } : {}),
     ...(values.title ? { title: values.title } : {}),
     ...(values.badge ? { badge: values.badge } : {}),
   };
@@ -1367,7 +1386,7 @@ async function handleInit(args, io) {
 
   if (values.help) return printCommandHelp('init', io.stdout);
 
-  const weeks = parseWeeks(values.weeks, 26);
+  const weeks = parseWeeks(values.weeks, 52);
   const repoDir = path.resolve(values.repo || '.');
   const outRel = (values.out || 'tokenheat').replace(/^\.\/+/, '').replace(/\/+$/, '') || 'tokenheat';
   const branch = values.branch || 'main';

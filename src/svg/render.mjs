@@ -1,10 +1,11 @@
 /**
- * Museum-grade static SVG renderer for tokenheat MergedLedger (`ai-usage.json`).
+ * Sleek GitHub-native static SVG renderer for tokenheat MergedLedger (`ai-usage.json`).
  *
  * Pure Node ESM with zero external dependencies.
- * Generates GitHub Camo-safe static SVGs (zero <script>, zero event handlers,
- * zero external fonts or URLs) in both dark and light themes across 26-week
- * and 52-week contribution grids.
+ * Generates compact (~890x236px), GitHub Camo-safe static SVGs (zero <script>,
+ * zero event handlers, zero external fonts or URLs) with a 53-week full-year
+ * contribution matrix (10x10px rx="2" hairline tiles), right-hand Year Rail,
+ * sleek inline header stat strip, and 4px proportional provider bar.
  */
 
 const SANS_FONT =
@@ -40,35 +41,35 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const THEMES = Object.freeze({
   light: Object.freeze({
     bg: '#ffffff',
-    border: '#e2e8f0',
-    surface: '#f8fafc',
-    surfaceBorder: '#e2e8f0',
-    text: '#0f172a',
-    muted: '#475569',
-    mutedSoft: '#64748b',
-    badgeBg: '#f8fafc',
-    badgeBorder: '#e2e8f0',
-    badgeText: '#334155',
-    cellStroke: 'rgba(15, 23, 42, 0.06)',
+    border: '#d0d7de',
+    frameBg: '#ffffff',
+    frameBorder: '#d0d7de',
+    text: '#1f2328',
+    muted: '#656d76',
+    mutedSoft: '#8c959f',
+    yearActiveBg: '#0969da',
+    yearActiveText: '#ffffff',
+    yearInactiveText: '#656d76',
+    cellStroke: 'rgba(27, 31, 35, 0.06)',
     levels: Object.freeze(['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39']),
     providers: Object.freeze({
       codex: '#2da44e',
       claude: '#d97706',
-      antigravity: '#0062b8',
+      antigravity: '#0969da',
     }),
   }),
   dark: Object.freeze({
     bg: '#0d1117',
     border: '#30363d',
-    surface: '#161b22',
-    surfaceBorder: '#30363d',
-    text: '#f0f6fc',
+    frameBg: '#0d1117',
+    frameBorder: '#30363d',
+    text: '#e6edf3',
     muted: '#8b949e',
-    mutedSoft: '#7d8590',
-    badgeBg: '#161b22',
-    badgeBorder: '#30363d',
-    badgeText: '#c9d1d9',
-    cellStroke: 'rgba(240, 246, 252, 0.06)',
+    mutedSoft: '#6e7681',
+    yearActiveBg: '#1f6feb',
+    yearActiveText: '#ffffff',
+    yearInactiveText: '#8b949e',
+    cellStroke: 'rgba(255, 255, 255, 0.06)',
     levels: Object.freeze(['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353']),
     providers: Object.freeze({
       codex: '#3fb950',
@@ -93,7 +94,7 @@ function esc(value) {
 }
 
 /**
- * Formats a token count concisely (e.g. 9.70B, 802M, 32.4M, 1.45M, 42.3K, 850).
+ * Formats a token count concisely (e.g. 9.73B, 793M, 32.4M, 1.45M, 42.3K, 850).
  * @param {number} value
  * @returns {string}
  */
@@ -103,18 +104,6 @@ export function formatTokens(value) {
   if (n >= 1e8) return `${Math.round(n / 1e6)}M`;
   if (n >= 1e7) return `${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return String(Math.round(n));
-}
-
-/**
- * Formats an integer count concisely (e.g. 69.6K, 1.2M, 420).
- * @param {number} value
- * @returns {string}
- */
-function formatShortCount(value) {
-  const n = Number.isFinite(value) && value > 0 ? value : 0;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
   return String(Math.round(n));
 }
@@ -234,65 +223,79 @@ export function levelForValue(value, thresholds) {
 }
 
 /**
- * Resolves the Sunday-aligned calendar window for rendering.
- * @param {object} ledger
- * @param {number | undefined} requestedWeeks
- * @returns {{ start: string, end: string, weeks: number }}
+ * Builds a full calendar-year (Jan 1 – Dec 31, 53 columns x 7 rows) grid matching
+ * GitHub's native profile contribution matrix.
+ *
+ * @param {number} year
+ * @param {Map<string, object>} dailyMap
  */
-function resolveWindow(ledger, requestedWeeks) {
-  const daily = Array.isArray(ledger?.daily) ? ledger.daily : [];
-  const validDailyDates = daily
-    .map((d) => extractIsoDate(d?.date))
-    .filter(Boolean)
-    .sort();
+function buildCalendarYearGrid(year, dailyMap) {
+  const startIso = `${year}-01-01`;
+  const endIso = `${year}-12-31`;
+  const startDay = isoDateToDayNumber(startIso);
+  const endDay = isoDateToDayNumber(endIso);
+  const startDow = new Date(startDay * MS_PER_DAY).getUTCDay();
+  const gridStartSunday = startDay - startDow;
 
-  const updatedDate = extractIsoDate(ledger?.updatedAt);
-  const windowEnd = extractIsoDate(ledger?.window?.end);
-  const latestDaily =
-    validDailyDates.length > 0 ? validDailyDates[validDailyDates.length - 1] : null;
+  const weeks = [];
+  const monthLabels = [];
+  const seenMonths = new Set();
 
-  const end =
-    windowEnd ??
-    latestDaily ??
-    updatedDate ??
-    new Date().toISOString().slice(0, 10);
+  let cursor = gridStartSunday;
+  let col = 0;
 
-  let weeks;
-  if (Number.isInteger(requestedWeeks) && requestedWeeks >= 1) {
-    weeks = Math.min(requestedWeeks, 104);
-  } else if (
-    Number.isInteger(ledger?.window?.weeks) &&
-    ledger.window.weeks >= 1
-  ) {
-    weeks = Math.min(ledger.window.weeks, 104);
-  } else {
-    weeks = 26;
+  while (cursor <= endDay) {
+    const days = [];
+    for (let row = 0; row < 7; row += 1) {
+      const dayNum = cursor + row;
+      if (dayNum < startDay || dayNum > endDay) {
+        days.push(null);
+        continue;
+      }
+      const dt = new Date(dayNum * MS_PER_DAY);
+      const iso = dt.toISOString().slice(0, 10);
+      days.push({ iso, row, col, entry: dailyMap.get(iso) ?? null });
+
+      if (dt.getUTCDate() === 1) {
+        const month = dt.getUTCMonth();
+        if (!seenMonths.has(month)) {
+          seenMonths.add(month);
+          const labelCol = month === 0 ? col : row >= 5 ? col + 1 : col;
+          monthLabels.push({ col: labelCol, label: MONTHS[month] });
+        }
+      }
+    }
+    weeks.push(days);
+    cursor += 7;
+    col += 1;
   }
 
-  const endDayNum = isoDateToDayNumber(end);
-  const endDow = new Date(endDayNum * MS_PER_DAY).getUTCDay();
-  const endSundayNum = endDayNum - endDow;
-  const startSundayNum = endSundayNum - (weeks - 1) * 7;
-
   return {
-    start: dayNumberToIsoDate(startSundayNum),
-    end,
+    start: startIso,
+    end: endIso,
     weeks,
+    monthLabels,
+    isCalendarYear: true,
+    year,
   };
 }
 
 /**
- * Builds the 7-row Sunday-to-Saturday grid columns and month header anchors.
- * @param {string} windowStart
- * @param {string} windowEnd
+ * Builds a rolling N-week Sunday-aligned grid ending on `endIso` (used when
+ * callers explicitly request a compact span such as `weeks: 26`).
+ *
+ * @param {string} endIso
+ * @param {number} weekCount
  * @param {Map<string, object>} dailyMap
  */
-function buildCalendar(windowStart, windowEnd, dailyMap) {
-  const startDay = isoDateToDayNumber(windowStart);
-  const endDay = isoDateToDayNumber(windowEnd);
+function buildRollingGrid(endIso, weekCount, dailyMap) {
+  const endDay = isoDateToDayNumber(endIso);
+  const endDow = new Date(endDay * MS_PER_DAY).getUTCDay();
+  const endSunday = endDay - endDow;
+  const startDay = endSunday - (weekCount - 1) * 7;
 
   const weeks = [];
-  const rawMonthLabels = [];
+  const monthLabels = [];
   const seenMonths = new Set();
 
   let cursor = startDay;
@@ -313,11 +316,11 @@ function buildCalendar(windowStart, windowEnd, dailyMap) {
       const monthKey = `${dt.getUTCFullYear()}-${dt.getUTCMonth()}`;
       if (col === 0 && row === 0 && dt.getUTCDate() <= 14) {
         seenMonths.add(monthKey);
-        rawMonthLabels.push({ col: 0, label: MONTHS[dt.getUTCMonth()] });
+        monthLabels.push({ col: 0, label: MONTHS[dt.getUTCMonth()] });
       } else if (dt.getUTCDate() === 1 && !seenMonths.has(monthKey)) {
         seenMonths.add(monthKey);
         const labelCol = row >= 5 ? col + 1 : col;
-        rawMonthLabels.push({ col: labelCol, label: MONTHS[dt.getUTCMonth()] });
+        monthLabels.push({ col: labelCol, label: MONTHS[dt.getUTCMonth()] });
       }
     }
     weeks.push(days);
@@ -325,7 +328,14 @@ function buildCalendar(windowStart, windowEnd, dailyMap) {
     col += 1;
   }
 
-  return { weeks, monthLabels: rawMonthLabels };
+  return {
+    start: dayNumberToIsoDate(startDay),
+    end: endIso,
+    weeks,
+    monthLabels,
+    isCalendarYear: false,
+    year: Number(endIso.slice(0, 4)),
+  };
 }
 
 /**
@@ -338,18 +348,23 @@ function normalizeLedger(ledger) {
   }
 
   const daily = Array.isArray(ledger.daily) ? ledger.daily : [];
-  const rawProviders = ledger.providers && typeof ledger.providers === 'object'
-    ? ledger.providers
-    : {};
+  const rawProviders =
+    ledger.providers && typeof ledger.providers === 'object'
+      ? ledger.providers
+      : {};
 
   const providers = PROVIDER_ORDER.map((key) => {
-    const p = rawProviders[key] && typeof rawProviders[key] === 'object'
-      ? rawProviders[key]
-      : {};
+    const p =
+      rawProviders[key] && typeof rawProviders[key] === 'object'
+        ? rawProviders[key]
+        : {};
     const meta = DEFAULT_PROVIDER_META[key];
     return {
       key,
-      label: typeof p.label === 'string' && p.label.trim() ? p.label.trim() : meta.label,
+      label:
+        typeof p.label === 'string' && p.label.trim()
+          ? p.label.trim()
+          : meta.label,
       modelFamily:
         typeof p.modelFamily === 'string' && p.modelFamily.trim()
           ? p.modelFamily.trim()
@@ -359,7 +374,8 @@ function normalizeLedger(ledger) {
   });
 
   const providerSum = providers.reduce((acc, p) => acc + p.totalTokens, 0);
-  const rawTotals = ledger.totals && typeof ledger.totals === 'object' ? ledger.totals : {};
+  const rawTotals =
+    ledger.totals && typeof ledger.totals === 'object' ? ledger.totals : {};
 
   const totalTokens = Math.max(
     0,
@@ -377,9 +393,10 @@ function normalizeLedger(ledger) {
   const longestStreakDays = Math.max(0, Number(rawTotals.longestStreakDays) || 0);
   const currentStreakDays = Math.max(0, Number(rawTotals.currentStreakDays) || 0);
 
-  const rawPeak = rawTotals.peakDay && typeof rawTotals.peakDay === 'object'
-    ? rawTotals.peakDay
-    : null;
+  const rawPeak =
+    rawTotals.peakDay && typeof rawTotals.peakDay === 'object'
+      ? rawTotals.peakDay
+      : null;
   const peakDate = extractIsoDate(rawPeak?.date);
   const peakTotal = Math.max(
     0,
@@ -389,10 +406,8 @@ function normalizeLedger(ledger) {
   const machines = Math.max(0, Number(ledger.machines) || 0);
   const updatedDate =
     extractIsoDate(ledger.updatedAt) ?? new Date().toISOString().slice(0, 10);
-  const scopeNote =
-    typeof ledger.scopeNote === 'string' && ledger.scopeNote.trim()
-      ? ledger.scopeNote.trim()
-      : 'Local telemetry across Codex, Claude, and Antigravity';
+  const rawScopeNote =
+    typeof ledger.scopeNote === 'string' ? ledger.scopeNote.trim() : '';
 
   return {
     daily,
@@ -407,17 +422,30 @@ function normalizeLedger(ledger) {
     peakDay: { date: peakDate, total: peakTotal },
     machines,
     updatedDate,
-    scopeNote,
+    rawScopeNote,
   };
 }
 
 /**
- * Renders a crisp, GitHub Camo-safe static SVG heatmap card from a MergedLedger.
+ * Checks if a scopeNote is one of the generic default notes produced by mergeShards.
+ * @param {string} note
+ */
+function isDefaultScopeNote(note) {
+  if (!note) return true;
+  return /^Local telemetry across Codex, Claude, and Antigravity(?:\s*\(\d+ machines\))?$/i.test(
+    note,
+  );
+}
+
+/**
+ * Renders a sleek, compact (~890x236px), GitHub-native Camo-safe static SVG
+ * contribution heatmap card with right-hand Year Rail from a MergedLedger.
  *
  * @param {import('../schema.mjs').MergedLedger} ledger
  * @param {{
  *   theme?: 'dark' | 'light',
  *   weeks?: number,
+ *   year?: number,
  *   title?: string,
  *   badge?: string
  * }} [options={}]
@@ -432,70 +460,199 @@ export function renderHeatmapSvg(ledger, options = {}) {
   }
   const t = THEMES[themeName];
   const data = normalizeLedger(ledger);
-  const windowInfo = resolveWindow(ledger, options.weeks);
-
-  const width = 840;
-  const padX = 24;
-  const contentW = width - padX * 2; // 792
 
   const dailyMap = new Map();
+  const yearsSet = new Set();
+  const validDates = [];
+
   for (const row of data.daily) {
     const iso = extractIsoDate(row?.date);
-    if (iso) dailyMap.set(iso, row);
+    if (!iso) continue;
+    dailyMap.set(iso, row);
+    validDates.push(iso);
+    if (Number(row.total) > 0) {
+      yearsSet.add(Number(iso.slice(0, 4)));
+    }
   }
+  validDates.sort();
 
-  const { weeks, monthLabels } = buildCalendar(
-    windowInfo.start,
-    windowInfo.end,
-    dailyMap,
-  );
+  const windowEnd = extractIsoDate(ledger?.window?.end);
+  const latestDaily =
+    validDates.length > 0 ? validDates[validDates.length - 1] : null;
+  const effectiveEnd = windowEnd ?? latestDaily ?? data.updatedDate;
 
-  // Compute log-scaled thresholds from positive days visible in the rendered window
-  // (falling back to all daily entries if window has none).
-  const windowValues = [];
-  for (const wk of weeks) {
+  const sortedYears = Array.from(yearsSet).sort((a, b) => b - a);
+  const activeYear =
+    Number.isInteger(options.year) && options.year >= 2000 && options.year <= 2100
+      ? options.year
+      : sortedYears.length > 0
+        ? sortedYears[0]
+        : Number(effectiveEnd.slice(0, 4));
+
+  const requestedWeeks =
+    Number.isInteger(options.weeks) && options.weeks >= 1
+      ? Math.min(options.weeks, 104)
+      : undefined;
+
+  // Default to full-year 53-col calendar matrix (Jan-Dec <activeYear>);
+  // honor explicit compact spans (e.g. weeks: 26) cleanly as rolling windows.
+  const useCalendarYear =
+    Number.isInteger(options.year) ||
+    requestedWeeks === undefined ||
+    requestedWeeks >= 52;
+
+  const cal = useCalendarYear
+    ? buildCalendarYearGrid(activeYear, dailyMap)
+    : buildRollingGrid(effectiveEnd, requestedWeeks, dailyMap);
+
+  const gridCols = Math.max(1, cal.weeks.length);
+
+  // Compute log-scaled intensity thresholds across visible days (falling back to all daily)
+  const visibleValues = [];
+  for (const wk of cal.weeks) {
     for (const day of wk) {
       if (day?.entry && Number(day.entry.total) > 0) {
-        windowValues.push(Number(day.entry.total));
+        visibleValues.push(Number(day.entry.total));
       }
     }
   }
-  const thresholdValues =
-    windowValues.length > 0
-      ? windowValues
-      : data.daily.map((d) => Number(d?.total) || 0);
-  const thresholds = computeLogThresholds(thresholdValues);
-
-  // Dynamic integer grid geometry tuned for both 26-week and 52-week layouts
-  const gridCols = Math.max(1, weeks.length);
-  const gap = gridCols <= 30 ? 6 : gridCols <= 40 ? 4 : gridCols <= 56 ? 3 : 2;
-  const frameX = padX;
-  const frameW = contentW; // 792
-  const leftLabelCol = 50; // 16px frame left pad + 34px Mon/Wed/Fri rail
-  const rightFramePad = 16;
-  const availGridW = frameW - leftLabelCol - rightFramePad; // 726
-  const cell = Math.max(
-    6,
-    Math.min(24, Math.floor((availGridW - (gridCols - 1) * gap) / gridCols)),
+  const thresholds = computeLogThresholds(
+    visibleValues.length > 0
+      ? visibleValues
+      : data.daily.map((d) => Number(d?.total) || 0),
   );
+
+  // Sleek GitHub-native geometry:
+  // Full year (53 cols): 890 x 236, 10x10px rx="2" tiles, 3px gap, right-hand 90px Year Rail
+  // Compact (e.g. 26 cols): 720 x 244, 13x13px rx="2" tiles, 4px gap, right-hand 90px Year Rail
+  const isCompact = gridCols <= 30;
+  const padX = 20;
+  const railW = 90;
+  const railGap = 14;
+  const dayRailW = 44; // 12px inner left pad + 32px Mon/Wed/Fri column
+  const frameRightPad = 16;
+
+  const cell = isCompact ? 13 : 10;
+  const gap = isCompact ? 4 : 3;
   const step = cell + gap;
   const gridW = gridCols * cell + (gridCols - 1) * gap;
   const gridH = 7 * cell + 6 * gap;
 
-  const frameY = 116;
-  const gridX = frameX + leftLabelCol;
-  const gridY = frameY + 34;
-  const frameH = 34 + gridH + 34;
+  const minFrameW = isCompact ? 576 : 746;
+  const frameW = Math.max(minFrameW, dayRailW + gridW + frameRightPad);
+  const width = padX + frameW + railGap + railW + padX; // 890 for 53-col full year
+  const contentW = width - padX * 2; // 850
 
-  const chipY = frameY + frameH + 14;
-  const chipH = 54;
-  const chipGap = 10;
-  const chipW = (contentW - chipGap * 3) / 4; // 190.5
-  const height = chipY + chipH + 22;
+  const headerY = 29;
+  const frameX = padX;
+  const frameY = 44;
+  const gridX = frameX + dayRailW + (isCompact ? Math.floor((frameW - dayRailW - frameRightPad - gridW) / 2) : 0);
+  const gridY = frameY + 28;
+  const frameH = 28 + gridH + 24; // 140 for 53-col (10x10 tiles)
 
-  // Stacked proportional provider bar
-  const barY = 76;
-  const barH = 8;
+  const railX = frameX + frameW + railGap; // 780 for 53-col
+  const barY = frameY + frameH + 12; // 196
+  const barH = 4;
+  const legendRowY = barY + barH + 19; // 219
+  const height = legendRowY + 17; // 236
+
+  // Right-hand Year Rail pills (GitHub signature active blue pill + subtle muted history)
+  const railItems = [{ label: String(activeYear), active: true }];
+  if (sortedYears.length > 1) {
+    for (const yr of sortedYears) {
+      if (yr !== activeYear && railItems.length < 3) {
+        railItems.push({ label: String(yr), active: false });
+      }
+    }
+    if (railItems.length < 4) {
+      railItems.push({ label: 'All', active: false });
+    }
+  } else {
+    railItems.push({ label: String(activeYear - 1), active: false });
+  }
+
+  const pillH = 29;
+  const pillGap = 6;
+  const yearRailSvg = railItems.map((item, idx) => {
+    const py = frameY + idx * (pillH + pillGap);
+    if (item.active) {
+      return [
+        `    <rect x="${railX}" y="${py}" width="${railW}" height="${pillH}" rx="6" fill="${t.yearActiveBg}" />`,
+        `    <text x="${railX + 14}" y="${py + 19}" font-family="${SANS_FONT}" font-size="12" font-weight="600" fill="${t.yearActiveText}">${esc(item.label)}</text>`,
+      ].join('\n');
+    }
+    return `    <text x="${railX + 14}" y="${py + 19}" font-family="${SANS_FONT}" font-size="12" font-weight="500" fill="${t.yearInactiveText}">${esc(item.label)}</text>`;
+  });
+
+  // Month header labels (collision-free and right-edge safe)
+  const monthSvg = [];
+  let lastMonthX = -Infinity;
+  const minMonthGap = isCompact ? 34 : 28;
+  for (const m of cal.monthLabels) {
+    if (m.col < 0 || m.col >= gridCols) continue;
+    const x = gridX + m.col * step;
+    if (x - lastMonthX < minMonthGap) continue;
+    if (x > gridX + gridW - 20) continue;
+    lastMonthX = x;
+    monthSvg.push(
+      `<text x="${x}" y="${frameY + 19}" font-family="${SANS_FONT}" font-size="10.5" font-weight="500" fill="${t.muted}">${esc(m.label)}</text>`,
+    );
+  }
+
+  // Day labels (Mon, Wed, Fri)
+  const dayLabelRows = [
+    { row: 1, label: 'Mon' },
+    { row: 3, label: 'Wed' },
+    { row: 5, label: 'Fri' },
+  ];
+  const dayLabelSvg = dayLabelRows.map(
+    (d) =>
+      `<text x="${frameX + 12}" y="${gridY + d.row * step + cell / 2}" dominant-baseline="central" font-family="${SANS_FONT}" font-size="10" fill="${t.muted}">${d.label}</text>`,
+  );
+
+  // Daily contribution tiles (crisp 10x10px rx="2" hairline squares)
+  const cellRects = [];
+  for (const wk of cal.weeks) {
+    for (const day of wk) {
+      if (!day) continue;
+      const tokens = day.entry ? Math.max(0, Number(day.entry.total) || 0) : 0;
+      const calls = day.entry ? Math.max(0, Number(day.entry.calls) || 0) : 0;
+      const level = levelForValue(tokens, thresholds);
+      const x = gridX + day.col * step;
+      const y = gridY + day.row * step;
+      const tooltip =
+        tokens > 0
+          ? `${formatDateFull(day.iso)}: ${formatTokens(tokens)} tokens (${calls.toLocaleString('en-US')} calls)`
+          : `${formatDateFull(day.iso)}: No logged activity`;
+      cellRects.push(
+        `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="${t.levels[level]}" stroke="${t.cellStroke}" stroke-width="1"><title>${esc(tooltip)}</title></rect>`,
+      );
+    }
+  }
+
+  // Matrix inner footer: left = `tokenheat · local telemetry`, right = `Less [][][][][] More` (10x10px rx="2")
+  const swatchSize = 10;
+  const swatchGap = 3;
+  const swatchesTotalW = 5 * swatchSize + 4 * swatchGap; // 62
+  const moreRightX = frameX + frameW - frameRightPad;
+  const moreLabelW = 26;
+  const swatchesStartX = moreRightX - moreLabelW - 5 - swatchesTotalW;
+  const footerY = gridY + gridH + 16;
+
+  const legendSwatches = t.levels.map(
+    (fill, idx) =>
+      `<rect x="${swatchesStartX + idx * (swatchSize + swatchGap)}" y="${footerY - 8.5}" width="${swatchSize}" height="${swatchSize}" rx="2" fill="${fill}" stroke="${t.cellStroke}" stroke-width="1" />`,
+  );
+
+  const defaultFooterLeft =
+    data.machines > 1
+      ? `tokenheat \u00b7 local telemetry (${data.machines} machines)`
+      : 'tokenheat \u00b7 local telemetry';
+  const matrixFooterLeft = isDefaultScopeNote(data.rawScopeNote)
+    ? defaultFooterLeft
+    : truncateText(data.rawScopeNote, isCompact ? 46 : 70);
+
+  // Ultra-slim 4px proportional provider bar
   const segGap = 2;
   const providerList = data.providers.map((p) => ({
     ...p,
@@ -531,171 +688,83 @@ export function renderHeatmapSvg(ledger, options = {}) {
     });
   }
 
-  // Provider legend row (auto-spaced so items never collide with each other or Updated date)
+  // Provider legend row directly beneath the 4px bar (7px dots, clean spacing)
   let legendX = padX;
   const providerLegend = providerList.map((p) => {
     const x = legendX;
     const pct = barDenom > 0 ? ((p.totalTokens / barDenom) * 100).toFixed(1) : '0.0';
-    const statText = `${formatTokens(p.totalTokens)} \u00b7 ${pct}%`;
+    const statText = `${formatTokens(p.totalTokens)} (${pct}%)`;
     const estWidth = Math.round(
-      14 + p.label.length * 7.2 + 7 + statText.length * 6.7 + 26,
+      12 + p.label.length * 6.8 + 6 + statText.length * 6.3 + 22,
     );
     legendX += estWidth;
     return [
-      `    <circle cx="${x + 4}" cy="99" r="4" fill="${p.color}" />`,
-      `    <text x="${x + 14}" y="103" font-family="${SANS_FONT}" font-size="11.5"><tspan font-weight="600" fill="${t.text}">${esc(p.label)}</tspan><tspan dx="7" font-family="${MONO_FONT}" font-size="11" fill="${t.muted}">${esc(statText)}</tspan></text>`,
+      `    <circle cx="${x + 3.5}" cy="${legendRowY - 3.5}" r="3.5" fill="${p.color}" />`,
+      `    <text x="${x + 12}" y="${legendRowY}" font-family="${SANS_FONT}" font-size="11.5"><tspan font-weight="600" fill="${t.text}">${esc(p.label)}</tspan><tspan dx="5" font-family="${MONO_FONT}" font-size="10.8" fill="${t.muted}">${esc(statText)}</tspan></text>`,
     ].join('\n');
   });
 
-  // Month labels with collision & right-edge guard
-  const monthSvg = [];
-  let lastMonthX = -Infinity;
-  for (const m of monthLabels) {
-    if (m.col < 0 || m.col >= gridCols) continue;
-    const x = gridX + m.col * step;
-    if (x - lastMonthX < 30) continue;
-    if (x > gridX + gridW - 22) continue;
-    lastMonthX = x;
-    monthSvg.push(
-      `<text x="${x}" y="${frameY + 23}" font-family="${SANS_FONT}" font-size="11" font-weight="500" fill="${t.muted}">${esc(m.label)}</text>`,
-    );
-  }
-
-  // Day labels (Mon, Wed, Fri)
-  const dayLabelFontSize = cell <= 12 ? 9.5 : 10.5;
-  const dayLabelRows = [
-    { row: 1, label: 'Mon' },
-    { row: 3, label: 'Wed' },
-    { row: 5, label: 'Fri' },
-  ];
-  const dayLabelSvg = dayLabelRows.map(
-    (d) =>
-      `<text x="${frameX + 16}" y="${gridY + d.row * step + cell / 2}" dominant-baseline="central" font-family="${SANS_FONT}" font-size="${dayLabelFontSize}" fill="${t.muted}">${d.label}</text>`,
-  );
-
-  // Daily contribution cells (rx="3" GitHub rounded squares)
-  const cellRects = [];
-  for (const wk of weeks) {
-    for (const day of wk) {
-      if (!day) continue;
-      const tokens = day.entry ? Math.max(0, Number(day.entry.total) || 0) : 0;
-      const calls = day.entry ? Math.max(0, Number(day.entry.calls) || 0) : 0;
-      const level = levelForValue(tokens, thresholds);
-      const x = gridX + day.col * step;
-      const y = gridY + day.row * step;
-      const tooltip =
-        tokens > 0
-          ? `${formatDateFull(day.iso)}: ${formatTokens(tokens)} tokens (${calls.toLocaleString('en-US')} calls)`
-          : `${formatDateFull(day.iso)}: No logged activity`;
-      cellRects.push(
-        `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="${t.levels[level]}" stroke="${t.cellStroke}" stroke-width="1"><title>${esc(tooltip)}</title></rect>`,
-      );
-    }
-  }
-
-  // Less -> More legend (bottom-right of inner frame)
-  const swatchSize = 11;
-  const swatchGap = 4;
-  const swatchesTotalW = 5 * swatchSize + 4 * swatchGap; // 71
-  const moreRightX = frameX + frameW - 16; // 800
-  const moreLabelW = 28;
-  const swatchesStartX = moreRightX - moreLabelW - 6 - swatchesTotalW;
-  const legendY = gridY + gridH + 19;
-  const legendSwatches = t.levels.map(
-    (fill, idx) =>
-      `<rect x="${swatchesStartX + idx * (swatchSize + swatchGap)}" y="${legendY - 9}" width="${swatchSize}" height="${swatchSize}" rx="2.5" fill="${fill}" stroke="${t.cellStroke}" stroke-width="1" />`,
-  );
-
-  // 4 Footer metric chips
-  const hasPeak = Boolean(data.peakDay.date && data.peakDay.total > 0);
-  const chips = [
-    { value: `${data.cacheHitRatePct.toFixed(1)}%`, label: 'Cache hit rate' },
-    { value: `${data.longestStreakDays}d`, label: 'Longest streak' },
-    hasPeak
-      ? {
-          value: formatTokens(data.peakDay.total),
-          label: `Peak \u00b7 ${formatMonthDay(data.peakDay.date)}`,
-        }
-      : { value: '0', label: 'Peak day' },
-    { value: formatTokens(data.outputTokens), label: 'Output tokens' },
-  ];
-
-  const chipSvg = chips.map((chip, idx) => {
-    const x = padX + idx * (chipW + chipGap);
-    return [
-      `    <rect x="${x}" y="${chipY}" width="${chipW}" height="${chipH}" rx="8" fill="${t.surface}" stroke="${t.surfaceBorder}" stroke-width="1" />`,
-      `    <text x="${x + 14}" y="${chipY + 24}" font-family="${MONO_FONT}" font-size="15" font-weight="700" fill="${t.text}">${esc(chip.value)}</text>`,
-      `    <text x="${x + 14}" y="${chipY + 42}" font-family="${SANS_FONT}" font-size="11" fill="${t.muted}">${esc(chip.label)}</text>`,
-    ].join('\n');
-  });
-
-  // Header title, subtitle, and badge
-  const cardTitle =
+  // Single-line modern header: left = `9.73B tokens in 2026`, right = compact inline stat strip
+  const rangeLabel = cal.isCalendarYear
+    ? String(activeYear)
+    : formatDateRange(cal.start, cal.end);
+  const defaultHeading = cal.isCalendarYear
+    ? `${formatTokens(data.totalTokens)} tokens in ${activeYear}`
+    : `${formatTokens(data.totalTokens)} tokens \u00b7 ${rangeLabel}`;
+  const headingText =
     typeof options.title === 'string' && options.title.trim()
       ? options.title.trim()
-      : 'AI Token Activity';
-  const rangeLabel = formatDateRange(windowInfo.start, windowInfo.end);
-  const daysWord = data.activeDays === 1 ? 'day' : 'days';
-  const subtitle = `${formatTokens(data.totalTokens)} tokens across ${data.activeDays} active ${daysWord} \u00b7 ${rangeLabel}`;
+      : defaultHeading;
 
-  const defaultBadge =
-    data.machines > 1
-      ? `${data.machines} machines \u00b7 ${formatShortCount(data.apiCalls)} calls`
-      : `${formatShortCount(data.apiCalls)} API calls`;
-  const badgeText =
+  const peakValText =
+    data.peakDay.total > 0 ? formatTokens(data.peakDay.total) : '0';
+  const statPairs = [
+    { val: `${data.cacheHitRatePct.toFixed(1)}%`, lbl: 'cached' },
+    { val: `${data.longestStreakDays}d`, lbl: 'streak' },
+    { val: formatTokens(data.outputTokens), lbl: 'out' },
+    { val: peakValText, lbl: 'peak' },
+  ];
+  const statSpans = statPairs
+    .map((s, idx) => {
+      const sep =
+        idx > 0
+          ? `<tspan fill="${t.mutedSoft}">  \u00b7  </tspan>`
+          : '';
+      return `${sep}<tspan font-family="${MONO_FONT}" font-weight="600" fill="${t.text}">${esc(s.val)}</tspan><tspan fill="${t.muted}"> ${esc(s.lbl)}</tspan>`;
+    })
+    .join('');
+  const badgeExtra =
     typeof options.badge === 'string' && options.badge.trim()
-      ? options.badge.trim()
-      : defaultBadge;
-  const badgeW = Math.max(
-    112,
-    Math.min(280, Math.round(badgeText.length * 6.8 + 26)),
-  );
-  const badgeX = width - padX - badgeW;
+      ? `<tspan fill="${t.mutedSoft}">  \u00b7  </tspan><tspan font-family="${MONO_FONT}" font-weight="500" fill="${t.muted}">${esc(options.badge.trim())}</tspan>`
+      : '';
 
   const updatedLabel = `Updated ${formatMonthDay(data.updatedDate)}, ${data.updatedDate.slice(0, 4)}`;
-
-  const streakSuffix =
-    data.currentStreakDays > 0
-      ? ` \u00b7 ${data.currentStreakDays}d current streak`
-      : '';
-  const frameFooterNote = `${truncateText(data.scopeNote, 76)}${streakSuffix}`;
 
   const clipId = `tokenheat-bar-clip-${themeName}`;
   const titleId = `tokenheat-title-${themeName}`;
   const descId = `tokenheat-desc-${themeName}`;
+  const daysWord = data.activeDays === 1 ? 'day' : 'days';
   const providerSummaryDesc = providerList
     .map((p) => `${p.label} (${formatTokens(p.totalTokens)})`)
     .join(', ');
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="${titleId} ${descId}">
-  <title id="${titleId}">${esc(cardTitle)} \u2014 ${esc(formatTokens(data.totalTokens))} tokens across ${data.activeDays} active ${daysWord}</title>
-  <desc id="${descId}">Daily AI coding token activity (${esc(rangeLabel)}) across ${esc(providerSummaryDesc)}.</desc>
+  <title id="${titleId}">${esc(headingText)} (${data.activeDays} active ${daysWord})</title>
+  <desc id="${descId}">Daily AI coding token activity (${esc(rangeLabel)}) across ${esc(providerSummaryDesc)}. ${data.cacheHitRatePct.toFixed(1)}% cached, ${data.longestStreakDays}d streak, ${esc(formatTokens(data.outputTokens))} output, ${esc(peakValText)} peak.</desc>
   <defs>
     <clipPath id="${clipId}">
-      <rect x="${padX}" y="${barY}" width="${contentW}" height="${barH}" rx="4" />
+      <rect x="${padX}" y="${barY}" width="${contentW}" height="${barH}" rx="2" />
     </clipPath>
   </defs>
 
-  <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="12" fill="${t.bg}" stroke="${t.border}" stroke-width="1" />
+  <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="10" fill="${t.bg}" stroke="${t.border}" stroke-width="1" />
 
   <!-- Header -->
-  <text x="${padX}" y="42" font-family="${SANS_FONT}" font-size="16" font-weight="700" letter-spacing="-0.02em" fill="${t.text}">${esc(cardTitle)}</text>
-  <text x="${padX}" y="61" font-family="${SANS_FONT}" font-size="12.5" fill="${t.muted}">${esc(subtitle)}</text>
+  <text x="${padX}" y="${headerY}" font-family="${SANS_FONT}" font-size="14.5" font-weight="600" letter-spacing="-0.015em" fill="${t.text}">${esc(headingText)}</text>
+  <text x="${width - padX}" y="${headerY}" text-anchor="end" font-family="${SANS_FONT}" font-size="11.5">${statSpans}${badgeExtra}</text>
 
-  <rect x="${badgeX}" y="26" width="${badgeW}" height="24" rx="6" fill="${t.badgeBg}" stroke="${t.badgeBorder}" stroke-width="1" />
-  <text x="${badgeX + badgeW / 2}" y="42" text-anchor="middle" font-family="${MONO_FONT}" font-size="11" font-weight="600" fill="${t.badgeText}">${esc(badgeText)}</text>
-
-  <!-- Provider breakdown bar and legend -->
-  <g clip-path="url(#${clipId})">
-    ${barRects.join('\n    ')}
-  </g>
-  <g>
-${providerLegend.join('\n')}
-    <text x="${width - padX}" y="103" text-anchor="end" font-family="${MONO_FONT}" font-size="10.5" fill="${t.mutedSoft}">${esc(updatedLabel)}</text>
-  </g>
-
-  <!-- Contribution grid -->
-  <rect x="${frameX}" y="${frameY}" width="${frameW}" height="${frameH}" rx="8" fill="${t.bg}" stroke="${t.surfaceBorder}" stroke-width="1" />
+  <!-- Contribution matrix -->
+  <rect x="${frameX}" y="${frameY}" width="${frameW}" height="${frameH}" rx="6" fill="${t.frameBg}" stroke="${t.frameBorder}" stroke-width="1" />
   <g>
     ${monthSvg.join('\n    ')}
     ${dayLabelSvg.join('\n    ')}
@@ -704,15 +773,24 @@ ${providerLegend.join('\n')}
     ${cellRects.join('\n    ')}
   </g>
   <g>
-    <text x="${frameX + 16}" y="${legendY + 1}" font-family="${SANS_FONT}" font-size="10.5" fill="${t.mutedSoft}">${esc(frameFooterNote)}</text>
-    <text x="${swatchesStartX - 6}" y="${legendY + 1}" text-anchor="end" font-family="${SANS_FONT}" font-size="10.5" fill="${t.muted}">Less</text>
+    <text x="${frameX + 14}" y="${footerY}" font-family="${SANS_FONT}" font-size="11" fill="${t.muted}">${esc(matrixFooterLeft)}</text>
+    <text x="${swatchesStartX - 5}" y="${footerY}" text-anchor="end" font-family="${SANS_FONT}" font-size="10.5" fill="${t.muted}">Less</text>
     ${legendSwatches.join('\n    ')}
-    <text x="${moreRightX}" y="${legendY + 1}" text-anchor="end" font-family="${SANS_FONT}" font-size="10.5" fill="${t.muted}">More</text>
+    <text x="${moreRightX}" y="${footerY}" text-anchor="end" font-family="${SANS_FONT}" font-size="10.5" fill="${t.muted}">More</text>
   </g>
 
-  <!-- Summary metric chips -->
+  <!-- Right-hand year rail -->
   <g>
-${chipSvg.join('\n')}
+${yearRailSvg.join('\n')}
+  </g>
+
+  <!-- Ultra-slim 4px provider bar and legend -->
+  <g clip-path="url(#${clipId})">
+    ${barRects.join('\n    ')}
+  </g>
+  <g>
+${providerLegend.join('\n')}
+    <text x="${width - padX}" y="${legendRowY}" text-anchor="end" font-family="${MONO_FONT}" font-size="10.5" fill="${t.mutedSoft}">${esc(updatedLabel)}</text>
   </g>
 </svg>
 `;
