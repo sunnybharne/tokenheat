@@ -51,6 +51,7 @@
   "scripts": {
     "build": "node -e \"console.log('tokenheat: zero-build Node ESM — ready to run')\"",
     "test": "node --test",
+    "examples": "node scripts/render-examples.mjs",
     "typecheck": "node -e \"import { globSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; const files = globSync('{src,bin,web,test}/**/*.{mjs,js}'); for (const file of files) execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' }); console.log('Checked ' + files.length + ' ESM files');\""
   }
 }

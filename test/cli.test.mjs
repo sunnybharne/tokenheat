@@ -374,8 +374,8 @@ test('tokenheat render merges machine shards, writes ledger + dark/light SVGs, a
     const darkSvg = readFileSync(path.join(outDir, 'ai-usage-dark.svg'), 'utf8');
     assert.ok(lightSvg.startsWith('<svg '));
     assert.ok(darkSvg.startsWith('<svg '));
-    assert.match(lightSvg, /width="890"/);
-    assert.match(darkSvg, /width="890"/);
+    assert.match(lightSvg, /width="872"/);
+    assert.match(darkSvg, /width="872"/);
     assert.doesNotMatch(lightSvg, /<script/i);
     assert.doesNotMatch(darkSvg, /<script/i);
     assert.notEqual(lightSvg, darkSvg);
@@ -400,7 +400,7 @@ test('tokenheat render merges machine shards, writes ledger + dark/light SVGs, a
     assert.equal(codeLedger, 0);
     assert.equal(existsSync(path.join(outFromLedger, 'ai-usage-light.svg')), true);
     assert.equal(existsSync(path.join(outFromLedger, 'ai-usage-dark.svg')), true);
-    assert.match(readFileSync(path.join(outFromLedger, 'ai-usage-dark.svg'), 'utf8'), /width="720"/);
+    assert.match(readFileSync(path.join(outFromLedger, 'ai-usage-dark.svg'), 'utf8'), /width="600"/);
   } finally {
     rmSync(tmpRepo, { recursive: true, force: true });
   }

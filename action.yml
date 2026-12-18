@@ -24,11 +24,11 @@ inputs:
     required: false
     default: ''
   weeks:
-    description: Number of weeks to render on the heatmap grid (52 for full-year GitHub-native view, or 26 for compact rolling window).
+    description: Heatmap window in weeks, ending on the render date (52 for the last 12 months, or 26 for a compact card).
     required: false
     default: '52'
   year:
-    description: Optional 4-digit calendar year to render (e.g. 2026). Defaults to the latest active year.
+    description: Optional 4-digit calendar year to show instead of the rolling window (e.g. 2025).
     required: false
     default: ''
   link-url:
@@ -40,7 +40,7 @@ inputs:
     required: false
     default: ''
   badge:
-    description: Optional custom badge rendered in the SVG header.
+    description: Optional extra text appended to the card summary line.
     required: false
     default: ''
   scope-note:

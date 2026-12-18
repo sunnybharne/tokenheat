@@ -74,11 +74,18 @@ Consumer AI subscriptions (ChatGPT Plus/Pro, Claude Pro/Max, Google AI Pro/Ultra
 <!-- TOKENHEAT:END -->
 ```
 
-Generated SVGs are **100% static and GitHub Camo-safe** — zero `<script>` tags, zero event handlers, zero external fonts or URLs, matching GitHub's native full-year 53-week contribution density (`890×236px`, `10×10px` `rx="2"` tiles, right-hand Year Rail, inline stat strip, and slim `4px` 3-provider share bar; optional compact `26`-week mode).
+Generated SVGs are **100% static and GitHub Camo-safe**: no `<script>` tags, no event handlers, no external fonts or URLs. The card shows:
+
+- **Your total** for the last 12 months, large, with your **live day streak** (the flame flickers while the streak is alive).
+- **A heat-scaled grid**: one tile per day, empty to ember to gold (log-scaled, so normal days and huge days both read clearly). Today's tile is outlined.
+- **A weekly tool-mix strip** under the grid: one bar per week, split by Codex, Claude and Antigravity, so you can see when you switched tools.
+- **Stats visitors care about**: longest streak, peak day, best month and busiest weekday.
+
+Motion is pure CSS, which GitHub runs inside README images: the heat sweeps in left to right and the tool bars grow. It switches off for visitors who set `prefers-reduced-motion`. Pass `--weeks 26` for a compact card or `--year 2025` for one calendar year.
 
 ### 2. GitHub Action (`.github/workflows/tokenheat.yml`)
 
-Use the built-in composite action `sunnybharne/tokenheat@main` to merge all committed `machines/*.json` shards and regenerate `ai-usage.json` + dark/light SVGs automatically on every push:
+Use the built-in composite action `sunnybharne/tokenheat@main` to merge all committed `machines/*.json` shards and regenerate `ai-usage.json` + dark/light SVGs on every push. The daily `schedule` re-renders the card even when nothing new was synced, so the grid moves forward and a broken streak resets instead of showing a stale number:
 
 ```yaml
 name: Update tokenheat graph
@@ -88,6 +95,8 @@ on:
     branches: [main]
     paths:
       - 'tokenheat/machines/*.json'
+  schedule:
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -125,11 +134,11 @@ jobs:
 | `output-dir` | `tokenheat` | Output directory for `ai-usage-light.svg`, `ai-usage-dark.svg` (and default `ai-usage.json`) |
 | `ledger-path` | `<output-dir>/ai-usage.json` | Optional explicit path for merged `ai-usage.json` |
 | `readme-path` | `''` | Optional `README.md` containing `TOKENHEAT:START/END` markers |
-| `weeks` | `'52'` | Heatmap window in weeks (`52` full-year default, or `26` compact rolling window) |
-| `year` | `''` | Optional 4-digit calendar year override (defaults to latest active year) |
+| `weeks` | `'52'` | Heatmap window in weeks, ending today (`52` for the last 12 months, or `26` for a compact card) |
+| `year` | `''` | Optional 4-digit calendar year to show instead of the rolling window |
 | `link-url` | `''` | Optional URL wrapping the README `<picture>` block |
-| `title` | `''` | Optional custom SVG header title |
-| `badge` | `''` | Optional custom SVG header badge |
+| `title` | `''` | Optional custom card title (replaces "AI token activity") |
+| `badge` | `''` | Optional extra text for the card's summary line |
 | `scope-note` | `''` | Optional custom `scopeNote` stored in `ai-usage.json` |
 | `node-version` | `'24'` | Node.js version (`>=22.15.0`) |
 
