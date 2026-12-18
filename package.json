@@ -1,0 +1,56 @@
+{
+  "name": "tokenheat",
+  "version": "0.1.0",
+  "description": "GitHub-style daily AI token contribution graph for Codex, Claude, and Antigravity — zero-dependency, serverless, privacy-first.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Sunny Bharne",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sunnybharne/tokenheat.git"
+  },
+  "homepage": "https://github.com/sunnybharne/tokenheat#readme",
+  "bugs": {
+    "url": "https://github.com/sunnybharne/tokenheat/issues"
+  },
+  "keywords": [
+    "ai",
+    "tokens",
+    "heatmap",
+    "contribution-graph",
+    "codex",
+    "claude",
+    "antigravity",
+    "github-profile",
+    "svg",
+    "privacy"
+  ],
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "bin": {
+    "tokenheat": "./bin/tokenheat.js"
+  },
+  "exports": {
+    ".": "./src/merge.mjs",
+    "./schema": "./src/schema.mjs",
+    "./merge": "./src/merge.mjs",
+    "./parsers": "./src/parsers/index.mjs",
+    "./svg": "./src/svg/render.mjs",
+    "./web": "./web/token-heat.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "web/",
+    "docs/",
+    "action.yml",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node -e \"console.log('tokenheat: zero-build Node ESM — ready to run')\"",
+    "test": "node --test",
+    "typecheck": "node -e \"import { globSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; const files = globSync('{src,bin,web,test}/**/*.{mjs,js}'); for (const file of files) execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' }); console.log('Checked ' + files.length + ' ESM files');\""
+  }
+}

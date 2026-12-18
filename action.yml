@@ -1,0 +1,115 @@
+name: tokenheat
+description: Regenerate ai-usage.json and GitHub dark/light AI token heatmap SVGs from committed tokenheat machine shards.
+author: Sunny Bharne
+
+branding:
+  icon: activity
+  color: green
+
+inputs:
+  data-dir:
+    description: Directory containing per-machine shard JSON files (e.g. tokenheat/machines) or path to ai-usage.json.
+    required: false
+    default: tokenheat/machines
+  output-dir:
+    description: Directory where ai-usage-light.svg, ai-usage-dark.svg (and default ai-usage.json) are written.
+    required: false
+    default: tokenheat
+  ledger-path:
+    description: Optional explicit output path for merged ai-usage.json (defaults to <output-dir>/ai-usage.json).
+    required: false
+    default: ''
+  readme-path:
+    description: Optional path to a README.md containing <!-- TOKENHEAT:START --> and <!-- TOKENHEAT:END --> markers.
+    required: false
+    default: ''
+  weeks:
+    description: Number of weeks to render on the heatmap grid (26 or 52).
+    required: false
+    default: '26'
+  link-url:
+    description: Optional URL wrapping the README <picture> heatmap.
+    required: false
+    default: ''
+  title:
+    description: Optional custom title rendered in the SVG header.
+    required: false
+    default: ''
+  badge:
+    description: Optional custom badge rendered in the SVG header.
+    required: false
+    default: ''
+  scope-note:
+    description: Optional custom scopeNote written to ai-usage.json when merging shards.
+    required: false
+    default: ''
+  node-version:
+    description: Node.js version to use (>=22.15.0, defaults to 24).
+    required: false
+    default: '24'
+
+outputs:
+  ledger-path:
+    description: Path to the merged ai-usage.json ledger.
+    value: ${{ steps.render.outputs.ledger-path }}
+  light-svg:
+    description: Path to the generated light-mode SVG.
+    value: ${{ steps.render.outputs.light-svg }}
+  dark-svg:
+    description: Path to the generated dark-mode SVG.
+    value: ${{ steps.render.outputs.dark-svg }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Render tokenheat ledger and SVGs
+      id: render
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_DATA_DIR: ${{ inputs.data-dir }}
+        INPUT_OUTPUT_DIR: ${{ inputs.output-dir }}
+        INPUT_LEDGER_PATH: ${{ inputs.ledger-path }}
+        INPUT_README_PATH: ${{ inputs.readme-path }}
+        INPUT_WEEKS: ${{ inputs.weeks }}
+        INPUT_LINK_URL: ${{ inputs.link-url }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_BADGE: ${{ inputs.badge }}
+        INPUT_SCOPE_NOTE: ${{ inputs.scope-note }}
+      run: |
+        set -euo pipefail
+
+        args=(render --input "$INPUT_DATA_DIR" --out "$INPUT_OUTPUT_DIR" --weeks "$INPUT_WEEKS")
+
+        if [ -n "$INPUT_LEDGER_PATH" ]; then
+          args+=(--ledger "$INPUT_LEDGER_PATH")
+        fi
+        if [ -n "$INPUT_README_PATH" ]; then
+          args+=(--readme "$INPUT_README_PATH")
+        fi
+        if [ -n "$INPUT_LINK_URL" ]; then
+          args+=(--link "$INPUT_LINK_URL")
+        fi
+        if [ -n "$INPUT_TITLE" ]; then
+          args+=(--title "$INPUT_TITLE")
+        fi
+        if [ -n "$INPUT_BADGE" ]; then
+          args+=(--badge "$INPUT_BADGE")
+        fi
+        if [ -n "$INPUT_SCOPE_NOTE" ]; then
+          args+=(--scope-note "$INPUT_SCOPE_NOTE")
+        fi
+
+        node "$ACTION_PATH/bin/tokenheat.js" "${args[@]}"
+
+        resolved_ledger="${INPUT_LEDGER_PATH:-${INPUT_OUTPUT_DIR%/}/ai-usage.json}"
+        {
+          echo "ledger-path=${resolved_ledger}"
+          echo "light-svg=${INPUT_OUTPUT_DIR%/}/ai-usage-light.svg"
+          echo "dark-svg=${INPUT_OUTPUT_DIR%/}/ai-usage-dark.svg"
+        } >> "$GITHUB_OUTPUT"

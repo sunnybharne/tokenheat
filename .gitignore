@@ -1,0 +1,21 @@
+# Dependencies & caches
+node_modules/
+.npm/
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Logs & temp artifacts
+*.log
+tmp/
+.tokenheat-tmp/
+
+# Secrets & local environment files
+.env
+.env.*
+*.pem
+*.key
