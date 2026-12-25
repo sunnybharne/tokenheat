@@ -54,9 +54,9 @@ export function resolveMachineId(options = {}) {
  *   providers?: Array<'codex' | 'claude' | 'antigravity'>,
  *   updatedAt?: string,
  * }} [options={}]
- * @returns {import('../schema.mjs').MachineShard}
+ * @returns {Promise<import('../schema.mjs').MachineShard>}
  */
-export function scanAllLocal(options = {}) {
+export async function scanAllLocal(options = {}) {
   const salt = String(options.salt ?? '');
   const timezone = resolveTimezone(options.timezone);
   const machineId = resolveMachineId({
@@ -74,7 +74,7 @@ export function scanAllLocal(options = {}) {
 
   const perProvider = {
     codex: enabled.has('codex')
-      ? parseCodex({
+      ? await parseCodex({
           homeDir: options.homeDir,
           codexDir: options.codexDir,
           piDir: options.piDir,

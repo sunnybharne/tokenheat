@@ -229,6 +229,41 @@ function toBytes(value) {
   return null;
 }
 
+function listDirs(dir) {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function lastWriteMs(dbPath) {
+  return Math.max(safeMtimeMs(dbPath) ?? 0, safeMtimeMs(`${dbPath}-wal`) ?? 0);
+}
+
+/**
+ * Folders that hold Antigravity conversations: Antigravity's own, plus the separate profiles
+ * T3 Code and its forks keep in `~/.<app>/userdata/providers/antigravity/<id>`.
+ * @param {string} [home]
+ * @returns {string[]}
+ */
+export function antigravityConversationDirs(home = homedir()) {
+  const dirs = ['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) =>
+    join(home, '.gemini', name, 'conversations'),
+  );
+  for (const app of listDirs(home)) {
+    if (!app.startsWith('.')) continue;
+    const profiles = join(home, app, 'userdata', 'providers', 'antigravity');
+    for (const id of listDirs(profiles)) {
+      dirs.push(join(profiles, id, 'antigravity-acp', 'conversations'));
+    }
+  }
+  return dirs;
+}
+
 /**
  * Forensic parser for local Google Antigravity App & CLI SQLite conversation databases:
  * - `~/.gemini/antigravity/conversations/*.db`
@@ -251,10 +286,7 @@ export function parseAntigravity(options = {}) {
   const home = options.homeDir || homedir();
   const dirs = Array.isArray(options.antigravityDirs)
     ? options.antigravityDirs
-    : [
-        join(home, '.gemini', 'antigravity', 'conversations'),
-        join(home, '.gemini', 'antigravity-cli', 'conversations'),
-      ];
+    : antigravityConversationDirs(home);
 
   const formatDay = createDayFormatter(options.timezone);
   const acc = new DailyBucketAccumulator(options.salt || '');
@@ -271,9 +303,12 @@ export function parseAntigravity(options = {}) {
     }
     for (const name of names) {
       if (!name.endsWith('.db')) continue;
+      // The same conversation can sit in two profiles; the one written last is the fullest.
       const cid = basename(name, '.db');
-      if (!dbFiles.has(cid)) {
-        dbFiles.set(cid, join(dir, name));
+      const dbPath = join(dir, name);
+      const known = dbFiles.get(cid);
+      if (!known || lastWriteMs(dbPath) > lastWriteMs(known)) {
+        dbFiles.set(cid, dbPath);
       }
     }
   }

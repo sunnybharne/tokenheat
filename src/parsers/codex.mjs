@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import {
   DailyBucketAccumulator,
@@ -100,23 +101,67 @@ function isSyntheticCompactionLast(lv) {
   return lv[0] === 0 && lv[2] === 0 && lv[4] > 0;
 }
 
+// Logs above these sizes on disk are streamed: Node cannot hold more than ~512 MB in one string.
+const MAX_WHOLE_FILE_BYTES = 200 * 1024 * 1024;
+const MAX_WHOLE_ZST_BYTES = 16 * 1024 * 1024;
+
 /**
  * Reads a `.jsonl` or `.jsonl.zst` rollout file into UTF-8 text.
  * Uses Node's built-in `zlib.zstdDecompressSync` (Node >= 22.15).
  * @param {string} filePath
- * @returns {string | null}
+ * @returns {string | null} `null` when the file is too big to read whole.
  */
 function readRolloutText(filePath) {
   try {
-    if (filePath.endsWith('.zst')) {
-      if (typeof zlib.zstdDecompressSync !== 'function') return null;
-      const compressed = readFileSync(filePath);
-      return zlib.zstdDecompressSync(compressed).toString('utf8');
-    }
-    return readFileSync(filePath, 'utf8');
+    const isZst = filePath.endsWith('.zst');
+    if (statSync(filePath).size > (isZst ? MAX_WHOLE_ZST_BYTES : MAX_WHOLE_FILE_BYTES)) return null;
+    const bytes = readFileSync(filePath);
+    return (isZst ? zlib.zstdDecompressSync(bytes) : bytes).toString('utf8');
   } catch {
     return null;
   }
+}
+
+/**
+ * Calls `onLine(line, index)` for every line of a rollout file. Big files are read in pieces.
+ * @param {string} filePath
+ * @param {(line: string, index: number) => void} onLine
+ */
+export async function forEachRolloutLine(filePath, onLine) {
+  const text = readRolloutText(filePath);
+  if (text !== null) {
+    text.split('\n').forEach(onLine);
+    return;
+  }
+
+  let index = 0;
+  /** @type {Buffer[]} */
+  let unfinished = [];
+  const splitLines = async (source) => {
+    for await (const chunk of source) {
+      let start = 0;
+      let end = chunk.indexOf(10);
+      while (end !== -1) {
+        const piece = chunk.subarray(start, end);
+        const line = unfinished.length > 0 ? Buffer.concat([...unfinished, piece]) : piece;
+        unfinished = [];
+        onLine(line.toString('utf8'), index);
+        index += 1;
+        start = end + 1;
+        end = chunk.indexOf(10, start);
+      }
+      if (start < chunk.length) unfinished.push(chunk.subarray(start));
+    }
+  };
+
+  try {
+    const file = createReadStream(filePath, { highWaterMark: 1024 * 1024 });
+    if (filePath.endsWith('.zst')) await pipeline(file, zlib.createZstdDecompress(), splitLines);
+    else await pipeline(file, splitLines);
+  } catch {
+    // Unreadable or cut-off file: keep the lines read so far.
+  }
+  if (unfinished.length > 0) onLine(Buffer.concat(unfinished).toString('utf8'), index);
 }
 
 /**
@@ -223,7 +268,7 @@ function loadCodexStateDb(codexDir) {
  * @param {string} tid
  * @param {string} filePath
  */
-function parseRolloutFile(tid, filePath) {
+async function parseRolloutFile(tid, filePath) {
   /** @type {Record<string, unknown>} */
   let meta = {};
   let hasMeta = false;
@@ -240,98 +285,93 @@ function parseRolloutFile(tid, filePath) {
   /** @type {number | null} */
   let activeTurnMs = null;
 
-  const text = readRolloutText(filePath);
-  if (text !== null) {
-    const lines = text.split('\n');
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      if (!line || line.charCodeAt(0) === 13) continue;
+  await forEachRolloutLine(filePath, (line, i) => {
+    if (!line || line.charCodeAt(0) === 13) return;
 
-      if (distinctTsCount < 2) {
-        const tsIdx = line.indexOf('"timestamp"');
-        if (tsIdx !== -1) {
-          const colon = line.indexOf(':', tsIdx + 11);
-          const q1 = colon !== -1 ? line.indexOf('"', colon + 1) : -1;
-          const q2 = q1 !== -1 ? line.indexOf('"', q1 + 1) : -1;
-          if (q2 !== -1) {
-            const tsVal = line.slice(q1 + 1, q2);
-            if (tsVal) {
-              if (firstTs === null) {
-                firstTs = tsVal;
-                distinctTsCount = 1;
-              } else if (tsVal !== firstTs) {
-                distinctTsCount = 2;
-              }
+    if (distinctTsCount < 2) {
+      const tsIdx = line.indexOf('"timestamp"');
+      if (tsIdx !== -1) {
+        const colon = line.indexOf(':', tsIdx + 11);
+        const q1 = colon !== -1 ? line.indexOf('"', colon + 1) : -1;
+        const q2 = q1 !== -1 ? line.indexOf('"', q1 + 1) : -1;
+        if (q2 !== -1) {
+          const tsVal = line.slice(q1 + 1, q2);
+          if (tsVal) {
+            if (firstTs === null) {
+              firstTs = tsVal;
+              distinctTsCount = 1;
+            } else if (tsVal !== firstTs) {
+              distinctTsCount = 2;
             }
           }
         }
       }
+    }
 
-      // Fast-path: skip large response_item / tool-output lines that cannot carry
-      // session metadata, turn context, or token usage events.
-      if (
-        !line.includes('"token_count"') &&
-        !line.includes('"token_usage_record"') &&
-        !line.includes('"turn_context"') &&
-        (hasMeta || !line.includes('"session_meta"'))
-      ) {
-        continue;
-      }
+    // Fast-path: skip large response_item / tool-output lines that cannot carry
+    // session metadata, turn context, or token usage events.
+    if (
+      !line.includes('"token_count"') &&
+      !line.includes('"token_usage_record"') &&
+      !line.includes('"turn_context"') &&
+      (hasMeta || !line.includes('"session_meta"'))
+    ) {
+      return;
+    }
 
-      let obj;
-      try {
-        obj = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (!obj || typeof obj !== 'object') continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!obj || typeof obj !== 'object') return;
 
-      const t = obj.type;
-      const tsStr = typeof obj.timestamp === 'string' ? obj.timestamp : null;
-      if (tsStr && distinctTsCount < 2) {
-        if (firstTs === null) {
-          firstTs = tsStr;
-          distinctTsCount = 1;
-        } else if (tsStr !== firstTs) {
-          distinctTsCount = 2;
-        }
-      }
-      const p = obj.payload;
-
-      if (t === 'session_meta' && !hasMeta && p && typeof p === 'object') {
-        meta = p;
-        hasMeta = true;
-      } else if (t === 'turn_context' && p && typeof p === 'object') {
-        activeTurnMs = uuidv7ToMs(p.turn_id);
-      } else if (t === 'token_usage_record' && p && typeof p === 'object') {
-        const v = vec5(p.usage);
-        turEvents.push({
-          lineIdx: i,
-          tsStr,
-          tsMs: parseIsoMs(tsStr),
-          respId: typeof p.response_id === 'string' && p.response_id ? p.response_id : null,
-          v,
-          turnMs: activeTurnMs,
-        });
-      } else if (t === 'event_msg' && p && typeof p === 'object' && p.type === 'token_count') {
-        const info = p.info;
-        if (!info || typeof info !== 'object') continue;
-        const tv = vec5(info.total_token_usage);
-        const lv = vec5(info.last_token_usage);
-        const tvKey = vecKey(tv);
-        totSet.add(tvKey);
-        tcEvents.push({
-          lineIdx: i,
-          tsStr,
-          tsMs: parseIsoMs(tsStr),
-          tv,
-          tvKey,
-          lv,
-          turnMs: activeTurnMs,
-        });
+    const t = obj.type;
+    const tsStr = typeof obj.timestamp === 'string' ? obj.timestamp : null;
+    if (tsStr && distinctTsCount < 2) {
+      if (firstTs === null) {
+        firstTs = tsStr;
+        distinctTsCount = 1;
+      } else if (tsStr !== firstTs) {
+        distinctTsCount = 2;
       }
     }
-  }
+    const p = obj.payload;
+
+    if (t === 'session_meta' && !hasMeta && p && typeof p === 'object') {
+      meta = p;
+      hasMeta = true;
+    } else if (t === 'turn_context' && p && typeof p === 'object') {
+      activeTurnMs = uuidv7ToMs(p.turn_id);
+    } else if (t === 'token_usage_record' && p && typeof p === 'object') {
+      const v = vec5(p.usage);
+      turEvents.push({
+        lineIdx: i,
+        tsStr,
+        tsMs: parseIsoMs(tsStr),
+        respId: typeof p.response_id === 'string' && p.response_id ? p.response_id : null,
+        v,
+        turnMs: activeTurnMs,
+      });
+    } else if (t === 'event_msg' && p && typeof p === 'object' && p.type === 'token_count') {
+      const info = p.info;
+      if (!info || typeof info !== 'object') return;
+      const tv = vec5(info.total_token_usage);
+      const lv = vec5(info.last_token_usage);
+      const tvKey = vecKey(tv);
+      totSet.add(tvKey);
+      tcEvents.push({
+        lineIdx: i,
+        tsStr,
+        tsMs: parseIsoMs(tsStr),
+        tv,
+        tvKey,
+        lv,
+        turnMs: activeTurnMs,
+      });
+    }
+  });
 
   return {
     tid,
@@ -556,9 +596,9 @@ function scanPiCodexSessions(piDir, formatDay, acc, seenRespIds) {
  *   salt?: string,
  *   timezone?: string,
  * }} [options={}]
- * @returns {Record<string, import('../schema.mjs').ProviderDay>}
+ * @returns {Promise<Record<string, import('../schema.mjs').ProviderDay>>}
  */
-export function parseCodex(options = {}) {
+export async function parseCodex(options = {}) {
   const home = options.homeDir || homedir();
   const codexDir = options.codexDir || join(home, '.codex');
   const piDir = options.piDir || join(home, '.pi', 'agent', 'sessions');
@@ -573,10 +613,10 @@ export function parseCodex(options = {}) {
     const { dbThreads, spawnEdges } = loadCodexStateDb(codexDir);
 
     // First pass: parse every rollout so parent lookup tables (`totSet`, `tcEvents`) exist.
-    /** @type {Map<string, ReturnType<typeof parseRolloutFile>>} */
+    /** @type {Map<string, Awaited<ReturnType<typeof parseRolloutFile>>>} */
     const parsed = new Map();
     for (const [tid, { path: filePath }] of disk.entries()) {
-      parsed.set(tid, parseRolloutFile(tid, filePath));
+      parsed.set(tid, await parseRolloutFile(tid, filePath));
     }
 
     /**
