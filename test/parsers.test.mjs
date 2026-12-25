@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,6 +17,7 @@ import { describe, test } from 'node:test';
 import zlib from 'node:zlib';
 import { mergeShards } from '../src/merge.mjs';
 import {
+  antigravityConversationDirs,
   decodeVarint,
   parseAntigravity,
   parseGenMetadataRow,
@@ -137,7 +148,7 @@ function sumProviderDays(days) {
 // ---------------------------------------------------------------------------
 
 describe('parseCodex (synthetic forensic tests)', () => {
-  test('deduplicates legacy forked subagents (overlap, compacted pruned delta, depth-2 UUIDv7, clean fork, state_5 edges)', () => {
+  test('deduplicates legacy forked subagents (overlap, compacted pruned delta, depth-2 UUIDv7, clean fork, state_5 edges)', async () => {
     const root = makeTmpDir('tokenheat-codex-');
     try {
       const codexDir = join(root, '.codex');
@@ -388,7 +399,7 @@ describe('parseCodex (synthetic forensic tests)', () => {
         },
       ]);
 
-      const days = parseCodex({
+      const days = await parseCodex({
         homeDir: root,
         includePi: false,
         salt: 'codex-salt',
@@ -411,7 +422,7 @@ describe('parseCodex (synthetic forensic tests)', () => {
     }
   });
 
-  test('recovers resume counter-reset segments, unmatched token_usage_record compactions, and additive Pi Codex OAuth', () => {
+  test('recovers resume counter-reset segments, unmatched token_usage_record compactions, and additive Pi Codex OAuth', async () => {
     const root = makeTmpDir('tokenheat-codex-reset-');
     try {
       const sessionsDir = join(root, '.codex', 'sessions');
@@ -515,12 +526,12 @@ describe('parseCodex (synthetic forensic tests)', () => {
         },
       ]);
 
-      const nativeOnly = parseCodex({ homeDir: root, includePi: false, timezone: 'UTC' });
+      const nativeOnly = await parseCodex({ homeDir: root, includePi: false, timezone: 'UTC' });
       // 1000 + 1500 (pre-reset) + 600 (post-reset) + 500 (unmatched compaction) = 3600
       assert.equal(nativeOnly['2026-08-20'].total, 3600);
       assert.equal(nativeOnly['2026-08-20'].calls, 4);
 
-      const withPi = parseCodex({ homeDir: root, includePi: true, timezone: 'UTC' });
+      const withPi = await parseCodex({ homeDir: root, includePi: true, timezone: 'UTC' });
       // 3600 + 900 = 4500
       assert.equal(withPi['2026-08-20'].total, 4500);
       assert.equal(withPi['2026-08-20'].calls, 5);
@@ -534,6 +545,51 @@ describe('parseCodex (synthetic forensic tests)', () => {
 // ---------------------------------------------------------------------------
 // 2. Claude forensic parser tests
 // ---------------------------------------------------------------------------
+
+describe('Codex logs too big to read in one go', () => {
+  const total = (n) => ({ input_tokens: n, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_tokens: n });
+  const at = (minute) => `2026-12-16T10:${String(minute).padStart(2, '0')}:00.000Z`;
+  const call = (minute, sum, last) => ({
+    timestamp: at(minute),
+    type: 'event_msg',
+    payload: { type: 'token_count', info: { total_token_usage: total(sum), last_token_usage: total(last) } },
+  });
+  const makeLog = (root, objects) => {
+    const dir = join(root, '.codex', 'sessions', '2026', '12', '16');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `rollout-2026-12-16T10-00-00-${makeUuidV7(Date.parse(at(0)))}.jsonl.zst`);
+    writeJsonl(file, objects, { zstd: true });
+    return file;
+  };
+  // Random text does not compress, so this alone is over the 16 MB limit.
+  const filler = { timestamp: at(1), type: 'response_item', payload: { text: randomBytes(9 * 1024 * 1024).toString('hex') } };
+  const meta = { timestamp: at(0), type: 'session_meta', payload: { timestamp: at(0) } };
+
+  test('counts every call in a big log', async () => {
+    const root = makeTmpDir('tokenheat-big-');
+    try {
+      const file = makeLog(root, [meta, call(1, 100, 100), filler, filler, call(2, 350, 250)]);
+      assert.ok(statSync(file).size > 16 * 1024 * 1024);
+      const days = await parseCodex({ homeDir: root, timezone: 'UTC' });
+      assert.equal(days['2026-12-16'].total, 350);
+      assert.equal(days['2026-12-16'].calls, 2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('keeps what it can read from a log that was cut off', async () => {
+    const root = makeTmpDir('tokenheat-cut-');
+    try {
+      const file = makeLog(root, [meta, call(1, 100, 100), filler, call(2, 350, 250)]);
+      truncateSync(file, Math.floor(statSync(file).size / 2));
+      const days = await parseCodex({ homeDir: root, timezone: 'UTC' });
+      assert.equal(days['2026-12-16'].total, 100);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('parseClaude (synthetic forensic tests)', () => {
   test('deduplicates streaming chunks keeping max output, excludes <synthetic> and audit.jsonl, includes Cowork', () => {
@@ -709,6 +765,36 @@ describe('parseClaude (synthetic forensic tests)', () => {
 // ---------------------------------------------------------------------------
 // 3. Antigravity protobuf wire reader & SQLite forensic tests
 // ---------------------------------------------------------------------------
+
+describe('Antigravity run from T3 Code', () => {
+  test('finds its separate profiles and counts a copied conversation once, from the newest copy', () => {
+    const root = makeTmpDir('tokenheat-agy-t3-');
+    const profile = (app, id) =>
+      join(root, app, 'userdata', 'providers', 'antigravity', id, 'antigravity-acp', 'conversations');
+    const conversation = (dir, output, writtenAt) => {
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, 'same-conversation.db');
+      const db = new DatabaseSync(file);
+      db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)');
+      const when = pbTimestamp(Math.floor(Date.parse('2026-12-16T12:00:00Z') / 1000));
+      db.prepare('INSERT INTO steps VALUES (0, ?)').run(
+        concatBytes([pbBytes(1, when), pbBytes(9, pbTokenUsage({ output, responseId: 'r1' }))]),
+      );
+      db.close();
+      utimesSync(file, new Date(writtenAt), new Date(writtenAt));
+    };
+    try {
+      conversation(profile('.t3', 'aaa'), 100, '2026-12-16');
+      conversation(profile('.t3fork', 'aaa'), 700, '2026-12-17');
+      assert.ok(antigravityConversationDirs(root).includes(profile('.t3', 'aaa')));
+      const days = parseAntigravity({ homeDir: root, timezone: 'UTC' });
+      assert.equal(days['2026-12-16'].total, 700);
+      assert.equal(days['2026-12-16'].calls, 1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('parseAntigravity (protobuf wire decoding & SQLite merge)', () => {
   test('decodes protobuf varints (>32-bit safe), timestamps, TokenUsage, gen_metadata, and steps.metadata', () => {
@@ -887,7 +973,7 @@ describe('parseAntigravity (protobuf wire decoding & SQLite merge)', () => {
 // ---------------------------------------------------------------------------
 
 describe('scanAllLocal (zero PII & canonical MachineShard)', () => {
-  test('emits strictly validated, zero-PII MachineShard with 8-char salted session hashes', () => {
+  test('emits strictly validated, zero-PII MachineShard with 8-char salted session hashes', async () => {
     const root = makeTmpDir('tokenheat-privacy-');
     try {
       const codexSess = join(root, '.codex', 'sessions');
@@ -943,7 +1029,7 @@ describe('scanAllLocal (zero PII & canonical MachineShard)', () => {
         },
       ]);
 
-      const shardA = scanAllLocal({
+      const shardA = await scanAllLocal({
         homeDir: root,
         coworkDirs: [],
         antigravityDirs: [],
@@ -951,7 +1037,7 @@ describe('scanAllLocal (zero PII & canonical MachineShard)', () => {
         timezone: 'UTC',
         machineSeed: 'test-workstation-seed',
       });
-      const shardB = scanAllLocal({
+      const shardB = await scanAllLocal({
         homeDir: root,
         coworkDirs: [],
         antigravityDirs: [],
@@ -996,10 +1082,10 @@ describe('scanAllLocal (zero PII & canonical MachineShard)', () => {
     }
   });
 
-  test('returns a valid empty MachineShard cleanly when no local telemetry directories exist', () => {
+  test('returns a valid empty MachineShard cleanly when no local telemetry directories exist', async () => {
     const emptyHome = makeTmpDir('tokenheat-empty-');
     try {
-      const shard = scanAllLocal({
+      const shard = await scanAllLocal({
         homeDir: emptyHome,
         coworkDirs: [],
         antigravityDirs: [],
@@ -1028,8 +1114,8 @@ describe('scanAllLocal (live local verification when logs are present)', () => {
   test(
     'scans live local logs cleanly with zero PII and matches forensic baselines on full workstation',
     { skip: !(hasCodex && hasClaude && hasAntigravity) },
-    () => {
-      const shard = scanAllLocal({
+    async () => {
+      const shard = await scanAllLocal({
         salt: 'live-test-salt',
         timezone: 'Europe/Helsinki',
       });
@@ -1040,27 +1126,9 @@ describe('scanAllLocal (live local verification when logs are present)', () => {
       const privacy = auditPrivacy(shard);
       assert.equal(privacy.ok, true, `Privacy violations: ${privacy.violations.join('; ')}`);
 
+      // No fixed totals here: they grow every day, and Claude Code deletes logs after 30 days.
       const ledger = mergeShards([shard]);
-
-      // On the primary workstation dataset (>5B Codex tokens), assert forensic accuracy bounds:
-      // - Codex ~8.66B (proving legacy forked subagent 25.27B naive double-count is eliminated!)
-      // - Claude ~793M-801M (proving streaming chunk dedup & Cowork inclusion!)
-      // - Antigravity >= 243M (proving offline SQLite protobuf decoding & CHECKPOINT capture!)
-      if (ledger.providers.codex.totalTokens > 5_000_000_000) {
-        assert.ok(
-          ledger.providers.codex.totalTokens >= 8_600_000_000 &&
-            ledger.providers.codex.totalTokens <= 9_500_000_000,
-          `Unexpected Codex total: ${ledger.providers.codex.totalTokens}`,
-        );
-        assert.ok(
-          ledger.providers.claude.totalTokens >= 790_000_000,
-          `Unexpected Claude total: ${ledger.providers.claude.totalTokens}`,
-        );
-        assert.ok(
-          ledger.providers.antigravity.totalTokens >= 243_000_000,
-          `Unexpected Antigravity total: ${ledger.providers.antigravity.totalTokens}`,
-        );
-      }
+      assert.ok(ledger.totals.totalTokens > 0);
     },
   );
 });
