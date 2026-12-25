@@ -28,6 +28,7 @@ import {
 export const README_START_MARKER = '<!-- TOKENHEAT:START -->';
 export const README_END_MARKER = '<!-- TOKENHEAT:END -->';
 const MIN_NODE_VERSION = [22, 15, 0];
+const NPX = 'npx github:sunnybharne/tokenheat';
 
 const SAFE_SCHEMA_LITERALS = new Set([
   'local',
@@ -611,41 +612,6 @@ function buildWorkflowYaml({ outDir, branch, weeks }) {
   ].join('\n');
 }
 
-function buildAutomationSnippets({ outDir }) {
-  const cleanOut = outDir.replace(/^\.\/+/, '').replace(/\/+$/, '') || 'tokenheat';
-  const launchdPlist = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0">',
-    '<dict>',
-    '  <key>Label</key>',
-    '  <string>com.tokenheat.sync</string>',
-    '  <key>ProgramArguments</key>',
-    '  <array>',
-    '    <string>/bin/zsh</string>',
-    '    <string>-lc</string>',
-    `    <string>cd "$HOME/path/to/profile-repo" &amp;&amp; npx --yes tokenheat scan --out ${cleanOut} --readme README.md &amp;&amp; git add ${cleanOut} README.md &amp;&amp; (git diff --cached --quiet || (git commit -m "chore(tokenheat): daily sync" &amp;&amp; git push))</string>`,
-    '  </array>',
-    '  <key>StartCalendarInterval</key>',
-    '  <dict>',
-    '    <key>Hour</key>',
-    '    <integer>22</integer>',
-    '    <key>Minute</key>',
-    '    <integer>0</integer>',
-    '  </dict>',
-    '  <key>StandardOutPath</key>',
-    '  <string>/tmp/tokenheat-sync.log</string>',
-    '  <key>StandardErrorPath</key>',
-    '  <string>/tmp/tokenheat-sync.err.log</string>',
-    '</dict>',
-    '</plist>',
-  ].join('\n');
-
-  const cronLine = `0 22 * * * cd "$HOME/path/to/profile-repo" && npx --yes tokenheat scan --out ${cleanOut} --readme README.md && git add ${cleanOut} README.md && (git diff --cached --quiet || (git commit -m "chore(tokenheat): daily sync" && git push))`;
-
-  return { launchdPlist, cronLine };
-}
-
 function printMainHelp(stdout) {
   stdout.write(
     [
@@ -659,7 +625,8 @@ function printMainHelp(stdout) {
       '  render    Merge machine shards or read ai-usage.json and render light/dark SVGs',
       '  audit     Print exact sanitized machine shard JSON + run automated privacy checks',
       '  doctor    Verify Node version, local provider directories, and Claude retention config',
-      '  init      Scaffold GitHub Actions workflow, README markers, and sync snippets',
+      '  init      Scaffold GitHub Actions workflow and README markers',
+      '  daily     Count this computer every day and keep the card on GitHub up to date',
       '',
       'Global options:',
       '  -h, --help      Show help (or `tokenheat <command> --help`)',
@@ -748,8 +715,7 @@ function printCommandHelp(command, stdout) {
     init: [
       'Usage: tokenheat init [options]',
       '',
-      'Scaffolds .github/workflows/tokenheat.yml, inserts TOKENHEAT markers into README.md,',
-      'and prints optional macOS launchd and cron daily sync snippets.',
+      'Scaffolds .github/workflows/tokenheat.yml and inserts TOKENHEAT markers into README.md.',
       '',
       'Options:',
       '      --repo <path>         Target repository directory (default: ".")',
@@ -1270,9 +1236,13 @@ async function handleDoctor(args, io) {
   const agyConvDir = path.join(agyHome, 'conversations');
   const agyCliConvDir = path.join(home, '.gemini', 'antigravity-cli', 'conversations');
 
-  const agyPresent = existsSync(agyHome) || existsSync(agyCliConvDir);
   const agyDbFiles = countFilesRecursive(agyConvDir, (name) => name.endsWith('.db'));
   const agyCliDbFiles = countFilesRecursive(agyCliConvDir, (name) => name.endsWith('.db'));
+  const { antigravityConversationDirs } = await import('./parsers/antigravity.mjs');
+  const agyOtherDbFiles = antigravityConversationDirs(home)
+    .filter((dir) => dir !== agyConvDir && dir !== agyCliConvDir)
+    .reduce((sum, dir) => sum + countFilesRecursive(dir, (name) => name.endsWith('.db')), 0);
+  const agyPresent = existsSync(agyHome) || existsSync(agyCliConvDir) || agyOtherDbFiles > 0;
 
   const warnings = [];
   const failures = [];
@@ -1320,6 +1290,7 @@ async function handleDoctor(args, io) {
         path: '~/.gemini/antigravity',
         conversationDbs: agyDbFiles,
         cliConversationDbs: agyCliDbFiles,
+        otherConversationDbs: agyOtherDbFiles,
       },
     },
     detectedProviders,
@@ -1357,7 +1328,7 @@ async function handleDoctor(args, io) {
 
   lines.push(
     agyPresent
-      ? `  [OK]   Antigravity (~/.gemini/antigravity): ${pluralize(agyDbFiles, 'conversation DB')}${agyCliDbFiles > 0 ? `, +${pluralize(agyCliDbFiles, 'CLI DB')}` : ''}`
+      ? `  [OK]   Antigravity (~/.gemini/antigravity): ${pluralize(agyDbFiles, 'conversation DB')}${agyCliDbFiles > 0 ? `, +${pluralize(agyCliDbFiles, 'CLI DB')}` : ''}${agyOtherDbFiles > 0 ? `, +${pluralize(agyOtherDbFiles, 'DB')} from T3 Code and other apps` : ''}`
       : '  [INFO] Antigravity (~/.gemini/antigravity): not found',
   );
 
@@ -1368,6 +1339,35 @@ async function handleDoctor(args, io) {
 
   io.stdout.write(`${lines.join('\n')}\n`);
   return failures.length === 0 ? 0 : 1;
+}
+
+/**
+ * Makes sure README.md has the two markers the card goes between.
+ * @param {string} readmePath
+ * @param {string} outRel
+ * @returns {string} What was done.
+ */
+export function addReadmeMarkers(readmePath, outRel) {
+  const markerSection = [
+    '### AI coding activity',
+    '',
+    README_START_MARKER,
+    `<!-- Run \`${NPX} scan --out ${outRel} --readme README.md\` to generate your heatmap -->`,
+    README_END_MARKER,
+    '',
+  ].join('\n');
+
+  if (!existsSync(readmePath)) {
+    writeFileSync(readmePath, markerSection, 'utf8');
+    return 'created with TOKENHEAT markers';
+  }
+  const readme = readFileSync(readmePath, 'utf8');
+  if (readme.includes(README_START_MARKER) && readme.includes(README_END_MARKER)) {
+    return 'already contains TOKENHEAT markers';
+  }
+  const gap = readme.endsWith('\n\n') ? '' : readme.endsWith('\n') ? '\n' : '\n\n';
+  writeFileSync(readmePath, `${readme}${gap}${markerSection}`, 'utf8');
+  return 'appended TOKENHEAT markers';
 }
 
 async function handleInit(args, io) {
@@ -1416,36 +1416,7 @@ async function handleInit(args, io) {
   }
 
   // 3. Insert TOKENHEAT markers into README.md
-  const readmePath = path.join(repoDir, 'README.md');
-  let readmeStatus = 'updated';
-  const markerSection = [
-    '### AI coding activity',
-    '',
-    README_START_MARKER,
-    `<!-- Run \`npx tokenheat scan --out ${outRel} --readme README.md\` to generate your heatmap -->`,
-    README_END_MARKER,
-    '',
-  ].join('\n');
-
-  if (!existsSync(readmePath)) {
-    writeFileSync(readmePath, `${markerSection}`, 'utf8');
-    readmeStatus = 'created with TOKENHEAT markers';
-  } else {
-    const existingReadme = readFileSync(readmePath, 'utf8');
-    if (existingReadme.includes(README_START_MARKER) && existingReadme.includes(README_END_MARKER)) {
-      readmeStatus = 'already contains TOKENHEAT markers';
-    } else {
-      const sep = existingReadme.endsWith('\n\n')
-        ? ''
-        : existingReadme.endsWith('\n')
-          ? '\n'
-          : '\n\n';
-      writeFileSync(readmePath, `${existingReadme}${sep}${markerSection}`, 'utf8');
-      readmeStatus = 'appended TOKENHEAT markers';
-    }
-  }
-
-  const { launchdPlist, cronLine } = buildAutomationSnippets({ outDir: outRel });
+  const readmeStatus = addReadmeMarkers(path.join(repoDir, 'README.md'), outRel);
 
   const output = [
     `tokenheat init complete in ${formatDisplayPath(repoDir)}`,
@@ -1455,19 +1426,14 @@ async function handleInit(args, io) {
     '',
     'Next steps:',
     '  1. Preview exact sanitized JSON + privacy check:',
-    '     npx tokenheat audit',
+    `     ${NPX} audit`,
     '  2. Scan local logs, generate SVGs, and update README.md:',
-    `     npx tokenheat scan --out ${outRel} --readme README.md`,
+    `     ${NPX} scan --out ${outRel} --readme README.md`,
     '  3. Commit and push:',
     `     git add .github/workflows/tokenheat.yml ${outRel} README.md && git commit -m "feat: add tokenheat AI activity graph" && git push`,
     '',
-    'Optional daily automation (macOS launchd — save to ~/Library/LaunchAgents/com.tokenheat.sync.plist):',
-    '---',
-    launchdPlist,
-    '---',
-    '',
-    'Optional daily automation (crontab -e):',
-    `  ${cronLine}`,
+    'To keep it up to date, run this once on each computer:',
+    `     ${NPX} daily`,
     '',
   ].join('\n');
 
@@ -1504,6 +1470,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     return 0;
   }
   if (first === 'help') {
+    if (rest[0] === 'daily') return runCli(['daily', '--help'], streams);
     return printCommandHelp(rest[0], streams.stdout);
   }
 
@@ -1518,6 +1485,8 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
       return handleDoctor(rest, streams);
     case 'init':
       return handleInit(rest, streams);
+    case 'daily':
+      return (await import('./daily.mjs')).handleDaily(rest, streams);
     default:
       streams.stderr.write(`tokenheat: unknown command "${first}"\n\n`);
       printMainHelp(streams.stderr);

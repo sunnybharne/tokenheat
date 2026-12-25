@@ -256,7 +256,7 @@ test('tokenheat doctor reports runtime and provider diagnostics cleanly', async 
   assert.ok('antigravity' in parsed.providers);
 });
 
-test('tokenheat init scaffolds workflow, shard dir, README markers idempotently, and prints automation snippets', async () => {
+test('tokenheat init scaffolds workflow, shard dir, README markers idempotently, and points to the daily command', async () => {
   const tmpRepo = mkdtempSync(path.join(os.tmpdir(), 'tokenheat-cli-init-'));
   try {
     writeFileSync(path.join(tmpRepo, 'README.md'), '# My Profile\n\nHello world.\n', 'utf8');
@@ -280,9 +280,7 @@ test('tokenheat init scaffolds workflow, shard dir, README markers idempotently,
     assert.ok(readme.includes(README_START_MARKER));
     assert.ok(readme.includes(README_END_MARKER));
 
-    // Automation snippets included without leaking current home directory
-    assert.match(cap1.stdout, /com\.tokenheat\.sync/);
-    assert.match(cap1.stdout, /crontab -e/);
+    assert.match(cap1.stdout, /npx github:sunnybharne\/tokenheat daily/);
     assert.equal(cap1.stdout.includes(os.homedir()), false);
 
     // Second run is idempotent
