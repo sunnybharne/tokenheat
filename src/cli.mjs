@@ -1486,6 +1486,11 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     case 'init':
       return handleInit(rest, streams);
     case 'daily':
+      if (compareSemver(parseSemverTuple(process.version), MIN_NODE_VERSION) < 0) {
+        throw new Error(
+          `This needs Node.js 22.15 or newer, and this computer has ${process.version}. Get it at https://nodejs.org`,
+        );
+      }
       return (await import('./daily.mjs')).handleDaily(rest, streams);
     default:
       streams.stderr.write(`tokenheat: unknown command "${first}"\n\n`);
