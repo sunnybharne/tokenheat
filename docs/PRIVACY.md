@@ -90,13 +90,13 @@ Inspect the exact JSON payload and run all privacy checks locally before touchin
 
 ```bash
 # Scan local telemetry in memory, print sanitized JSON to stdout, and print privacy report to stderr
-npx tokenheat audit
+npx github:sunnybharne/tokenheat audit
 
 # Pipe clean JSON straight to jq
-npx tokenheat audit --quiet | jq .
+npx github:sunnybharne/tokenheat audit --quiet | jq .
 
 # Audit any existing shard or ledger file on disk (exits non-zero on any violation)
-npx tokenheat audit --file tokenheat/ai-usage.json
+npx github:sunnybharne/tokenheat audit --file tokenheat/ai-usage.json
 ```
 
 Example sanitized `MachineShard` output:
